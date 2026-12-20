@@ -1,0 +1,97 @@
+--[[ src/util.lua
+ Мелкие помощники: персонаж, сумка, улей, клавиши, прыжок, чёрный список.
+]]
+
+local function getChar()
+    local c = LocalPlayer.Character
+    if c and c:FindFirstChild("HumanoidRootPart") then return c end
+    return nil
+end
+
+local function getHum()
+    local c = getChar(); if not c then return nil end
+    return c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot()
+    local c = getChar(); if not c then return nil end
+    return c.HumanoidRootPart
+end
+
+local function getBag()
+    local c = getChar()
+    if not c then return 0 end
+    local label = c:FindFirstChild("ProgressLabel", true)
+    if not label then return 0 end
+    local cur, mx = label.Text:match("(%d+)%s*/%s*(%d+)")
+    if cur and mx and tonumber(mx) > 0 then
+        return tonumber(cur) / tonumber(mx)
+    end
+    return 0
+end
+
+local function getHivePos()
+    local ok, v = pcall(function() return LocalPlayer.SpawnPos.Value end)
+    if ok and v then return v.p end
+    local sp = workspace:FindFirstChildOfClass("SpawnLocation")
+    if sp then return sp.Position end
+    return Vector3.new(0, 5, 0)
+end
+
+local function vimKey(keyCode, down)
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(down, keyCode, false, game)
+    end)
+end
+
+local function groundPoint(p)
+    return Vector3.new(p.X, p.Y + ROOT_HEIGHT, p.Z)
+end
+
+local function isAirborne(hum)
+    return hum ~= nil and hum.FloorMaterial == Enum.Material.Air
+end
+
+local function doJump(hum)
+    if not hum then return end
+    pcall(function() hum.Jump = true end)
+    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+end
+
+local function stopMove()
+    local hum = getHum()
+    local root = getRoot()
+    if hum and root then
+        pcall(function() hum:MoveTo(root.Position) end)
+    end
+end
+
+local function cleanBlacklist()
+    local now = tick()
+    for i = #blacklist, 1, -1 do
+        if now - blacklist[i].time > BLACKLIST_DURATION then
+            table.remove(blacklist, i)
+        end
+    end
+end
+
+local function isBlacklisted(pos)
+    for _, entry in ipairs(blacklist) do
+        if (entry.position - pos).Magnitude < BLACKLIST_RADIUS then
+            return true
+        end
+    end
+    return false
+end
+
+local function addToBlacklist(pos)
+    table.insert(blacklist, { position = pos, time = tick() })
+end
+
+local function getTokenPriority(name)
+    local lower = name:lower()
+    for key, score in pairs(TOKEN_PRIORITY) do
+        if lower:find(key:lower()) then return score end
+    end
+    return 1
+end

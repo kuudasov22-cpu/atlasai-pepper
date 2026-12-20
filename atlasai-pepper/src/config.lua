@@ -1,0 +1,87 @@
+--[[ src/config.lua
+ Константы, настройки (config) и общее состояние (state).
+ Никаких полётов: движение — ходьба Humanoid:MoveTo по земле.
+]]
+
+local Players = game:GetService("Players")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local LocalPlayer = Players.LocalPlayer
+
+local VERSION = "2.0.0"
+local FIELD_NAME = "Pepper Patch"
+local CONFIG_FILE = "atlasai_pepper.cfg"
+local ROUTE_FILE = "pepper_route.txt"
+
+-- Радиусы и пороги
+local FIELD_RADIUS = 55            -- радиус "на поле" от центра
+local CLICK_INTERVAL = 0.12
+local TOKEN_RADIUS = 70
+local BLACKLIST_DURATION = 6
+local BLACKLIST_RADIUS = 8
+local INFERNO_RADIUS = 35
+local FIELD_SCAN_RADIUS = 90
+local ROOT_HEIGHT = 3.0
+
+-- Навигация: только расстояние и скорость, без таймеров
+local POINT_ARRIVE_RADIUS = 3.0
+local JUMP_ARRIVE_RADIUS = 3.5
+local ROUTE_START_RADIUS = 5.0
+local FARM_ARRIVE_RADIUS = 4.0
+local FLOWER_ARRIVE_RADIUS = 3.0
+local TOKEN_ARRIVE_RADIUS = 4.0
+local FLAME_ARRIVE_RADIUS = 3.5
+local STUCK_CHECK_FRAMES = 12
+local STUCK_MIN_MOVE = 0.8
+local SIDESTEP_LENGTH = 4.5
+local SIDESTEP_FRAMES = 22
+local ROUTE_TIME_FACTOR = 4
+local WALK_TIME_FACTOR = 3
+
+local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise", "Center" }
+local CONVERT_VALUES = { 50, 75, 90, 100 }
+
+local TOKEN_PRIORITY = {
+    ["Inferno"] = 200,
+    ["Rage"] = 100,
+    ["Melody"] = 95,
+    ["Focus"] = 90,
+    ["Red Bomb"] = 70,
+    ["Buzz Bomb"] = 60,
+    ["Blue Bomb"] = 50,
+    ["Bomb"] = 50,
+}
+
+local DEFAULTS = {
+    pattern = "Adaptive",
+    sprinkler = true,
+    convert = true,
+    convertAt = 100,
+    tokens = true,
+    fires = true,
+    faceCenter = true,
+    routeTravel = true,
+    jumpAssist = true,
+}
+
+local config = {}
+for k, v in pairs(DEFAULTS) do config[k] = v end
+
+-- Общее состояние
+local running = false
+local state = "idle"
+local fieldCenter = nil
+local fieldInfo = nil
+local patternPoints = {}
+local patternIndex = 1
+local routePoints = {}
+local hivePos = nil
+local sprinklersPlaced = false
+local blacklist = {}
+local cachedToken = nil
+local lastTokenScan = 0
+local lastClick = 0
+local lastFieldSearch = 0
+local lastFlowerScan = 0
+local flowers = {}
+local tokenCollected = 0
+local convertCount = 0
