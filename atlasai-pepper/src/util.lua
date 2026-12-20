@@ -23,7 +23,8 @@ local function getBag()
     if not c then return 0 end
     local label = c:FindFirstChild("ProgressLabel", true)
     if not label then return 0 end
-    local cur, mx = label.Text:match("(%d+)%s*/%s*(%d+)")
+    local text = tostring(label.Text):gsub(",", "")
+    local cur, mx = text:match("(%d+)%s*/%s*(%d+)")
     if cur and mx and tonumber(mx) > 0 then
         return tonumber(cur) / tonumber(mx)
     end
@@ -32,10 +33,20 @@ end
 
 local function getHivePos()
     local ok, v = pcall(function() return LocalPlayer.SpawnPos.Value end)
-    if ok and v then return v.p end
-    local sp = workspace:FindFirstChildOfClass("SpawnLocation")
-    if sp then return sp.Position end
-    return Vector3.new(0, 5, 0)
+    if ok and typeof(v) == "CFrame" then return v.Position end
+    local hc = workspace:FindFirstChild("Honeycombs")
+    if hc then
+        for _, h in ipairs(hc:GetChildren()) do
+            local owner = h:FindFirstChild("Owner")
+            if owner and tostring(owner.Value) == LocalPlayer.Name then
+                local sp = h:FindFirstChild("SpawnPos")
+                if sp and typeof(sp.Value) == "CFrame" then return sp.Value.Position end
+                if h:IsA("BasePart") then return h.Position end
+                if h:IsA("Model") and h.PrimaryPart then return h.PrimaryPart.Position end
+            end
+        end
+    end
+    return nil
 end
 
 local function vimKey(keyCode, down)

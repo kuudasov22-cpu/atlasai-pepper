@@ -26,22 +26,47 @@ local function farmStep()
         if not fieldCenter then state = "no field"; task.wait(0.3); return end
     end
 
+    if not hivePos then hivePos = getHivePos() end
     local onField = (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS
+    local bagFull = config.convert and getBag() >= (config.convertAt / 100 - 0.01)
+    local nearHive = hivePos and (root.Position - hivePos).Magnitude <= 14
+
+    -- Уже у улья с полной сумкой → конвертим сразу, без похода на поле
+    if bagFull and nearHive and tick() >= convertBlockUntil then
+        state = "converting"
+        local ok = tryConvert()
+        if ok then
+            convertCount = convertCount + 1
+            sprinklersPlaced = false
+            return
+        end
+        convertBlockUntil = tick() + CONVERT_RETRY_DELAY
+        print("[FARM] Convert failed — farming anyway")
+        task.wait(0.4)
+        return
+    end
 
     -- Полная сумка на поле → идём к улью по маршруту, конверт, идём назад
-    if config.convert and onField and getBag() >= (config.convertAt / 100 - 0.01) then
+    if bagFull and onField and tick() >= convertBlockUntil then
         print(string.format("[FARM] Bag full (%.0f%%) — going to hive", getBag() * 100))
         state = "to hive"
-        travelToHive()
-        if running then
-            task.wait(0.6)
+        if travelToHive() then
+            task.wait(0.4)
             state = "converting"
-            if tryConvert() then convertCount = convertCount + 1 end
-            task.wait(1.0)
+            local ok = tryConvert()
+            if ok then
+                convertCount = convertCount + 1
+            else
+                convertBlockUntil = tick() + CONVERT_RETRY_DELAY
+            end
+            task.wait(0.5)
+        else
+            warn("[FARM] Could not reach hive — keep farming")
+            convertBlockUntil = tick() + CONVERT_RETRY_DELAY
         end
         sprinklersPlaced = false
         if running then
-            print("[FARM] Convert done — going back to Pepper Patch")
+            print("[FARM] Going back to Pepper Patch")
             travelToField()
         end
         return

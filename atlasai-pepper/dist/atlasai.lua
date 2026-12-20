@@ -15,7 +15,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.1.0"
+local VERSION = "2.2.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -44,8 +44,9 @@ local SIDESTEP_LENGTH = 4.5
 local SIDESTEP_FRAMES = 22
 local ROUTE_TIME_FACTOR = 4
 local WALK_TIME_FACTOR = 3
-local JUMP_COOLDOWN_FRAMES = 90    -- не чаще ~1.5 с
-local JUMP_STUCK_NEEDED = 2        -- прыжок только после 2 застреваний подряд
+local CONVERT_WAIT = 12            -- сколько ждать конвертацию мёда, сек
+local CONVERT_RETRY_DELAY = 25     -- если конверт не сработал — не бегать туда-сюда, сек
+local FLAME_RADIUS = 35
 
 local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise", "Center" }
 local CONVERT_VALUES = { 50, 75, 90, 100 }
@@ -70,7 +71,6 @@ local DEFAULTS = {
     fires = true,
     faceCenter = true,
     routeTravel = true,
-    jumpAssist = false,   -- по умолчанию ВЫКЛ: в поле не прыгаем без нужды
 }
 
 local config = {}
@@ -95,6 +95,9 @@ local lastFlowerScan = 0
 local flowers = {}
 local tokenCollected = 0
 local convertCount = 0
+local convertBlockUntil = 0
+local cachedFlame = nil
+local lastFlameScan = 0
 
 
 -- ==================== src/util.lua ====================
@@ -123,7 +126,8 @@ local function getBag()
     if not c then return 0 end
     local label = c:FindFirstChild("ProgressLabel", true)
     if not label then return 0 end
-    local cur, mx = label.Text:match("(%d+)%s*/%s*(%d+)")
+    local text = tostring(label.Text):gsub(",", "")
+    local cur, mx = text:match("(%d+)%s*/%s*(%d+)")
     if cur and mx and tonumber(mx) > 0 then
         return tonumber(cur) / tonumber(mx)
     end
@@ -132,10 +136,20 @@ end
 
 local function getHivePos()
     local ok, v = pcall(function() return LocalPlayer.SpawnPos.Value end)
-    if ok and v then return v.p end
-    local sp = workspace:FindFirstChildOfClass("SpawnLocation")
-    if sp then return sp.Position end
-    return Vector3.new(0, 5, 0)
+    if ok and typeof(v) == "CFrame" then return v.Position end
+    local hc = workspace:FindFirstChild("Honeycombs")
+    if hc then
+        for _, h in ipairs(hc:GetChildren()) do
+            local owner = h:FindFirstChild("Owner")
+            if owner and tostring(owner.Value) == LocalPlayer.Name then
+                local sp = h:FindFirstChild("SpawnPos")
+                if sp and typeof(sp.Value) == "CFrame" then return sp.Value.Position end
+                if h:IsA("BasePart") then return h.Position end
+                if h:IsA("Model") and h.PrimaryPart then return h.PrimaryPart.Position end
+            end
+        end
+    end
+    return nil
 end
 
 local function vimKey(keyCode, down)
@@ -468,24 +482,11 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local maxFrames = math.ceil(((dist / speed) * (factor or WALK_TIME_FACTOR) + 0.75) * 60)
     local st = newStepper()
     local frames = 0
-    local stuckStreak = 0
-    local lastJumpFrame = -9999
+    -- В поле не прыгаем вообще: только шаг вбок и обход преграды.
     while frames < maxFrames and running do
         local res = moveStep(st, target, arriveRadius or FARM_ARRIVE_RADIUS, use3D)
         if res == "arrived" then return true end
         if res == "nochar" then return false end
-        if res == "stuck" then
-            stuckStreak = stuckStreak + 1
-            -- Прыжок только если шаг вбок не помог 2 раза подряд и прошёл кулдаун
-            if config.jumpAssist and stuckStreak >= JUMP_STUCK_NEEDED
-                and (frames - lastJumpFrame) >= JUMP_COOLDOWN_FRAMES then
-                local h = getHum()
-                if h and not isAirborne(h) then
-                    doJump(h)
-                    lastJumpFrame = frames
-                end
-            end
-        end
         if onFrame then
             local r = getRoot()
             if r then onFrame(r) end
@@ -568,7 +569,7 @@ local function followRoute(from, to, step, label)
             while frames < maxFrames and running do
                 hum = getHum()
                 if not hum then break end
-                local res = moveStep(st, target, radius, true)
+                local res = moveStep(st, target, radius, false)
                 if res == "arrived" or res == "nochar" then break end
                 if res == "stuck" and not isAirborne(hum) and jumpTries < 3 then
                     jumpTries = jumpTries + 1
@@ -606,7 +607,7 @@ local function travelToField()
         if idx and d > 12 then
             local p1 = routePoints[1]
             state = "to route start"
-            walkTo(Vector3.new(p1.x, p1.y, p1.z), ROUTE_START_RADIUS, ROUTE_TIME_FACTOR, nil, true)
+            walkTo(Vector3.new(p1.x, p1.y, p1.z), ROUTE_START_RADIUS, ROUTE_TIME_FACTOR, nil, false)
             idx = 1
         end
         if idx then
@@ -635,7 +636,7 @@ local function travelToHive()
             if d > 12 then
                 local p = routePoints[idx]
                 state = "to route"
-                walkTo(Vector3.new(p.x, p.y, p.z), 6, ROUTE_TIME_FACTOR, nil, true)
+                walkTo(Vector3.new(p.x, p.y, p.z), 6, ROUTE_TIME_FACTOR, nil, false)
             end
             if running and idx > 1 then
                 state = "route to hive"
@@ -724,23 +725,28 @@ local function findBestToken()
 end
 
 -- ============ ОГОНЬ / INFERNO ============
+-- Огонь игрока лежит в workspace.PlayerFlames (сцythe, Fire/Demon Bee, Inferno).
+-- Раньше сканировался весь workspace по имени — долго и ловит мусор.
 local function findNearestFlame()
+    if tick() - lastFlameScan < 0.7 then return cachedFlame end
+    lastFlameScan = tick()
+    cachedFlame = nil
     local root = getRoot()
     if not root then return nil end
     local rootPos = root.Position
+    local folder = workspace:FindFirstChild("PlayerFlames")
+    if not folder then return nil end
     local best, bestDist = nil, math.huge
-    for _, obj in ipairs(workspace:GetDescendants()) do
+    for _, obj in ipairs(folder:GetChildren()) do
         if obj:IsA("BasePart") then
-            local name = obj.Name:lower()
-            if name:find("flame") or name:find("inferno") or name:find("fire") then
-                local dist = (obj.Position - rootPos).Magnitude
-                local distToField = fieldCenter and (obj.Position - fieldCenter).Magnitude or 999
-                if dist < INFERNO_RADIUS and distToField < FIELD_SCAN_RADIUS and dist < bestDist then
-                    best, bestDist = obj, dist
-                end
+            local dist = (obj.Position - rootPos).Magnitude
+            local distToField = fieldCenter and (obj.Position - fieldCenter).Magnitude or 999
+            if dist < INFERNO_RADIUS and distToField < FIELD_SCAN_RADIUS and dist < bestDist then
+                best, bestDist = obj, dist
             end
         end
     end
+    cachedFlame = best
     return best
 end
 
@@ -775,45 +781,82 @@ local function placeSprinklers()
 end
 
 -- ============ КОНВЕРТ ============
-local function findConvertPrompt()
-    local root = getRoot()
-    local c = getChar()
-    if c then
-        for _, d in ipairs(c:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.ActionText:lower():find("make") then
-                return d
-            end
-        end
-    end
-    if root then
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.ActionText:lower():find("make") then
-                local parent = d.Parent
-                if parent and parent:IsA("BasePart") and (parent.Position - root.Position).Magnitude < 30 then
-                    return d
-                end
-            end
-        end
-    end
+-- В BSS конверт — это кнопка PlayerGui.ScreenGui.ActivateButton ("Make Honey").
+-- Пока идёт конверт, в ней текст "Stop Making Honey".
+local function getHoneyButton()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local b = pg:FindFirstChild("ActivateButton", true)
+    if b and b:IsA("GuiButton") then return b end
     return nil
 end
 
+local function buttonText(btn)
+    if not btn then return "" end
+    local tb = btn:FindFirstChild("TextBox", true)
+    if tb then return tostring(tb.Text) end
+    local tl = btn:FindFirstChild("TextLabel", true)
+    if tl then return tostring(tl.Text) end
+    local ok, t = pcall(function() return btn.Text end)
+    return ok and tostring(t) or ""
+end
+
+local function isMakingHoney()
+    local txt = buttonText(getHoneyButton()):lower()
+    return txt:find("stop") ~= nil
+end
+
+local function clickHoneyButton(btn)
+    local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+    end)
+    task.wait(0.06)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+    end)
+end
+
 local function tryConvert()
-    local prompt = findConvertPrompt()
-    if not prompt then
-        warn("[FARM] Convert prompt not found")
+    local btn = getHoneyButton()
+    if btn then print("[FARM] Hive button text: " .. buttonText(btn)) end
+    if isMakingHoney() then return true end
+
+    local used = false
+    if btn then
+        clickHoneyButton(btn)
+        used = true
+    end
+    task.wait(0.35)
+    if not isMakingHoney() then
+        -- резерв: клавиша E у улья
+        vimKey(Enum.KeyCode.E, true)
+        task.wait(0.3)
+        vimKey(Enum.KeyCode.E, false)
+        used = true
+    end
+
+    local startBag = getBag()
+    local t0 = tick()
+    local started = false
+    while tick() - t0 < 2 and running do
+        task.wait(0.1)
+        if isMakingHoney() then started = true; break end
+        if getBag() < startBag - 0.02 then started = true; break end
+    end
+    if not started then
+        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ")")
         return false
     end
-    local ok = pcall(function()
-        prompt:InputHoldBegin()
-        task.wait(0.5)
-        prompt:InputHoldEnd()
-    end)
-    if not ok then
-        vimKey(Enum.KeyCode.E, true)
-        task.wait(0.5)
-        vimKey(Enum.KeyCode.E, false)
+
+    -- ждём, пока сумка опустеет
+    t0 = tick()
+    while running and tick() - t0 < CONVERT_WAIT do
+        task.wait(0.25)
+        if getBag() <= 0.02 then break end
+        if not isMakingHoney() and tick() - t0 > 1 and getBag() < startBag then break end
     end
+    print(string.format("[FARM] Convert done, bag now %.0f%%", getBag() * 100))
     return true
 end
 
@@ -847,22 +890,47 @@ local function farmStep()
         if not fieldCenter then state = "no field"; task.wait(0.3); return end
     end
 
+    if not hivePos then hivePos = getHivePos() end
     local onField = (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS
+    local bagFull = config.convert and getBag() >= (config.convertAt / 100 - 0.01)
+    local nearHive = hivePos and (root.Position - hivePos).Magnitude <= 14
+
+    -- Уже у улья с полной сумкой → конвертим сразу, без похода на поле
+    if bagFull and nearHive and tick() >= convertBlockUntil then
+        state = "converting"
+        local ok = tryConvert()
+        if ok then
+            convertCount = convertCount + 1
+            sprinklersPlaced = false
+            return
+        end
+        convertBlockUntil = tick() + CONVERT_RETRY_DELAY
+        print("[FARM] Convert failed — farming anyway")
+        task.wait(0.4)
+        return
+    end
 
     -- Полная сумка на поле → идём к улью по маршруту, конверт, идём назад
-    if config.convert and onField and getBag() >= (config.convertAt / 100 - 0.01) then
+    if bagFull and onField and tick() >= convertBlockUntil then
         print(string.format("[FARM] Bag full (%.0f%%) — going to hive", getBag() * 100))
         state = "to hive"
-        travelToHive()
-        if running then
-            task.wait(0.6)
+        if travelToHive() then
+            task.wait(0.4)
             state = "converting"
-            if tryConvert() then convertCount = convertCount + 1 end
-            task.wait(1.0)
+            local ok = tryConvert()
+            if ok then
+                convertCount = convertCount + 1
+            else
+                convertBlockUntil = tick() + CONVERT_RETRY_DELAY
+            end
+            task.wait(0.5)
+        else
+            warn("[FARM] Could not reach hive — keep farming")
+            convertBlockUntil = tick() + CONVERT_RETRY_DELAY
         end
         sprinklersPlaced = false
         if running then
-            print("[FARM] Convert done — going back to Pepper Patch")
+            print("[FARM] Going back to Pepper Patch")
             travelToField()
         end
         return
@@ -1110,6 +1178,8 @@ startBtn = makeBtn("START FARM", 86, Color3.fromRGB(34, 70, 40), function()
         blacklist = {}
         tokenCollected = 0
         convertCount = 0
+        convertBlockUntil = 0
+        cachedFlame = nil
         patternIndex = 1
         cachedToken = nil
         if not fieldCenter then refreshField() end
@@ -1136,7 +1206,7 @@ patternBtn = makeBtn("", 122, Color3.fromRGB(34, 48, 62), function()
     patternBtn.Text = "Pattern: " .. config.pattern
 end)
 
-local sprinklerBtn, convertBtn, convertAtBtn, tokensBtn, firesBtn, faceBtn, routeBtn, jumpBtn
+local sprinklerBtn, convertBtn, convertAtBtn, tokensBtn, firesBtn, faceBtn, routeBtn
 
 local function refreshToggles()
     sprinklerBtn.Text = toggleText("Auto Sprinkler", config.sprinkler)
@@ -1146,7 +1216,6 @@ local function refreshToggles()
     firesBtn.Text = toggleText("Collect Fires/Inferno", config.fires)
     faceBtn.Text = toggleText("Face Field Center", config.faceCenter)
     routeBtn.Text = toggleText("Travel via Route", config.routeTravel)
-    jumpBtn.Text = toggleText("Jump Assist (ledges, keep OFF)", config.jumpAssist)
 end
 
 sprinklerBtn = makeBtn("", 156, Color3.fromRGB(30, 42, 34), function()
@@ -1173,24 +1242,21 @@ end)
 routeBtn = makeBtn("", 360, Color3.fromRGB(30, 42, 34), function()
     config.routeTravel = not config.routeTravel; refreshToggles(); saveConfig()
 end)
-jumpBtn = makeBtn("", 394, Color3.fromRGB(30, 42, 34), function()
-    config.jumpAssist = not config.jumpAssist; refreshToggles(); saveConfig()
-end)
-
-makeBtn("Reload Field + Route", 428, Color3.fromRGB(40, 58, 80), function()
+makeBtn("Reload Field + Route", 394, Color3.fromRGB(40, 58, 80), function()
     refreshField()
     loadRoute()
+    hivePos = getHivePos()
 end)
 
-makeBtn("Save Config", 462, Color3.fromRGB(40, 58, 80), function()
+makeBtn("Save Config", 428, Color3.fromRGB(40, 58, 80), function()
     saveConfig()
 end)
 
 local help = Instance.new("TextLabel")
-help.Size = UDim2.new(1, -20, 0, 130)
-help.Position = UDim2.new(0, 10, 0, 498)
+help.Size = UDim2.new(1, -20, 0, 150)
+help.Position = UDim2.new(0, 10, 0, 464)
 help.BackgroundTransparency = 1
-help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, reads workspace.FlowerZones + workspace.Flowers.\n• Adaptive = nearest flower in Pepper Patch bounds; if none — pattern.\n• Travel to field/hive by pepper_route.txt with jump flags.\n• F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
+help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, no jumps in field.\n• Flowers: workspace.Flowers in Pepper Patch bounds.\n• Flames: workspace.PlayerFlames. Tokens: workspace.Collectibles.\n• Hive convert: clicks the Make Honey button (ScreenGui.ActivateButton).\n• Travel by pepper_route.txt. F9 logs: [FARM] [ROUTE] [FIELD]."
 help.TextColor3 = Color3.fromRGB(115, 155, 125)
 help.TextSize = 9
 help.Font = Enum.Font.Gotham

@@ -79,24 +79,11 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local maxFrames = math.ceil(((dist / speed) * (factor or WALK_TIME_FACTOR) + 0.75) * 60)
     local st = newStepper()
     local frames = 0
-    local stuckStreak = 0
-    local lastJumpFrame = -9999
+    -- В поле не прыгаем вообще: только шаг вбок и обход преграды.
     while frames < maxFrames and running do
         local res = moveStep(st, target, arriveRadius or FARM_ARRIVE_RADIUS, use3D)
         if res == "arrived" then return true end
         if res == "nochar" then return false end
-        if res == "stuck" then
-            stuckStreak = stuckStreak + 1
-            -- Прыжок только если шаг вбок не помог 2 раза подряд и прошёл кулдаун
-            if config.jumpAssist and stuckStreak >= JUMP_STUCK_NEEDED
-                and (frames - lastJumpFrame) >= JUMP_COOLDOWN_FRAMES then
-                local h = getHum()
-                if h and not isAirborne(h) then
-                    doJump(h)
-                    lastJumpFrame = frames
-                end
-            end
-        end
         if onFrame then
             local r = getRoot()
             if r then onFrame(r) end
@@ -179,7 +166,7 @@ local function followRoute(from, to, step, label)
             while frames < maxFrames and running do
                 hum = getHum()
                 if not hum then break end
-                local res = moveStep(st, target, radius, true)
+                local res = moveStep(st, target, radius, false)
                 if res == "arrived" or res == "nochar" then break end
                 if res == "stuck" and not isAirborne(hum) and jumpTries < 3 then
                     jumpTries = jumpTries + 1
@@ -217,7 +204,7 @@ local function travelToField()
         if idx and d > 12 then
             local p1 = routePoints[1]
             state = "to route start"
-            walkTo(Vector3.new(p1.x, p1.y, p1.z), ROUTE_START_RADIUS, ROUTE_TIME_FACTOR, nil, true)
+            walkTo(Vector3.new(p1.x, p1.y, p1.z), ROUTE_START_RADIUS, ROUTE_TIME_FACTOR, nil, false)
             idx = 1
         end
         if idx then
@@ -246,7 +233,7 @@ local function travelToHive()
             if d > 12 then
                 local p = routePoints[idx]
                 state = "to route"
-                walkTo(Vector3.new(p.x, p.y, p.z), 6, ROUTE_TIME_FACTOR, nil, true)
+                walkTo(Vector3.new(p.x, p.y, p.z), 6, ROUTE_TIME_FACTOR, nil, false)
             end
             if running and idx > 1 then
                 state = "route to hive"

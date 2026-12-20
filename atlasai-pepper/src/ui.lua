@@ -99,6 +99,8 @@ startBtn = makeBtn("START FARM", 86, Color3.fromRGB(34, 70, 40), function()
         blacklist = {}
         tokenCollected = 0
         convertCount = 0
+        convertBlockUntil = 0
+        cachedFlame = nil
         patternIndex = 1
         cachedToken = nil
         if not fieldCenter then refreshField() end
@@ -125,7 +127,7 @@ patternBtn = makeBtn("", 122, Color3.fromRGB(34, 48, 62), function()
     patternBtn.Text = "Pattern: " .. config.pattern
 end)
 
-local sprinklerBtn, convertBtn, convertAtBtn, tokensBtn, firesBtn, faceBtn, routeBtn, jumpBtn
+local sprinklerBtn, convertBtn, convertAtBtn, tokensBtn, firesBtn, faceBtn, routeBtn
 
 local function refreshToggles()
     sprinklerBtn.Text = toggleText("Auto Sprinkler", config.sprinkler)
@@ -135,7 +137,6 @@ local function refreshToggles()
     firesBtn.Text = toggleText("Collect Fires/Inferno", config.fires)
     faceBtn.Text = toggleText("Face Field Center", config.faceCenter)
     routeBtn.Text = toggleText("Travel via Route", config.routeTravel)
-    jumpBtn.Text = toggleText("Jump Assist (ledges, keep OFF)", config.jumpAssist)
 end
 
 sprinklerBtn = makeBtn("", 156, Color3.fromRGB(30, 42, 34), function()
@@ -162,24 +163,21 @@ end)
 routeBtn = makeBtn("", 360, Color3.fromRGB(30, 42, 34), function()
     config.routeTravel = not config.routeTravel; refreshToggles(); saveConfig()
 end)
-jumpBtn = makeBtn("", 394, Color3.fromRGB(30, 42, 34), function()
-    config.jumpAssist = not config.jumpAssist; refreshToggles(); saveConfig()
-end)
-
-makeBtn("Reload Field + Route", 428, Color3.fromRGB(40, 58, 80), function()
+makeBtn("Reload Field + Route", 394, Color3.fromRGB(40, 58, 80), function()
     refreshField()
     loadRoute()
+    hivePos = getHivePos()
 end)
 
-makeBtn("Save Config", 462, Color3.fromRGB(40, 58, 80), function()
+makeBtn("Save Config", 428, Color3.fromRGB(40, 58, 80), function()
     saveConfig()
 end)
 
 local help = Instance.new("TextLabel")
-help.Size = UDim2.new(1, -20, 0, 130)
-help.Position = UDim2.new(0, 10, 0, 498)
+help.Size = UDim2.new(1, -20, 0, 150)
+help.Position = UDim2.new(0, 10, 0, 464)
 help.BackgroundTransparency = 1
-help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, reads workspace.FlowerZones + workspace.Flowers.\n• Adaptive = nearest flower in Pepper Patch bounds; if none — pattern.\n• Travel to field/hive by pepper_route.txt with jump flags.\n• F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
+help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, no jumps in field.\n• Flowers: workspace.Flowers in Pepper Patch bounds.\n• Flames: workspace.PlayerFlames. Tokens: workspace.Collectibles.\n• Hive convert: clicks the Make Honey button (ScreenGui.ActivateButton).\n• Travel by pepper_route.txt. F9 logs: [FARM] [ROUTE] [FIELD]."
 help.TextColor3 = Color3.fromRGB(115, 155, 125)
 help.TextSize = 9
 help.Font = Enum.Font.Gotham

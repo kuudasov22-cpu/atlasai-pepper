@@ -69,23 +69,28 @@ local function findBestToken()
 end
 
 -- ============ ОГОНЬ / INFERNO ============
+-- Огонь игрока лежит в workspace.PlayerFlames (сцythe, Fire/Demon Bee, Inferno).
+-- Раньше сканировался весь workspace по имени — долго и ловит мусор.
 local function findNearestFlame()
+    if tick() - lastFlameScan < 0.7 then return cachedFlame end
+    lastFlameScan = tick()
+    cachedFlame = nil
     local root = getRoot()
     if not root then return nil end
     local rootPos = root.Position
+    local folder = workspace:FindFirstChild("PlayerFlames")
+    if not folder then return nil end
     local best, bestDist = nil, math.huge
-    for _, obj in ipairs(workspace:GetDescendants()) do
+    for _, obj in ipairs(folder:GetChildren()) do
         if obj:IsA("BasePart") then
-            local name = obj.Name:lower()
-            if name:find("flame") or name:find("inferno") or name:find("fire") then
-                local dist = (obj.Position - rootPos).Magnitude
-                local distToField = fieldCenter and (obj.Position - fieldCenter).Magnitude or 999
-                if dist < INFERNO_RADIUS and distToField < FIELD_SCAN_RADIUS and dist < bestDist then
-                    best, bestDist = obj, dist
-                end
+            local dist = (obj.Position - rootPos).Magnitude
+            local distToField = fieldCenter and (obj.Position - fieldCenter).Magnitude or 999
+            if dist < INFERNO_RADIUS and distToField < FIELD_SCAN_RADIUS and dist < bestDist then
+                best, bestDist = obj, dist
             end
         end
     end
+    cachedFlame = best
     return best
 end
 
@@ -120,44 +125,81 @@ local function placeSprinklers()
 end
 
 -- ============ КОНВЕРТ ============
-local function findConvertPrompt()
-    local root = getRoot()
-    local c = getChar()
-    if c then
-        for _, d in ipairs(c:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.ActionText:lower():find("make") then
-                return d
-            end
-        end
-    end
-    if root then
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.ActionText:lower():find("make") then
-                local parent = d.Parent
-                if parent and parent:IsA("BasePart") and (parent.Position - root.Position).Magnitude < 30 then
-                    return d
-                end
-            end
-        end
-    end
+-- В BSS конверт — это кнопка PlayerGui.ScreenGui.ActivateButton ("Make Honey").
+-- Пока идёт конверт, в ней текст "Stop Making Honey".
+local function getHoneyButton()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local b = pg:FindFirstChild("ActivateButton", true)
+    if b and b:IsA("GuiButton") then return b end
     return nil
 end
 
+local function buttonText(btn)
+    if not btn then return "" end
+    local tb = btn:FindFirstChild("TextBox", true)
+    if tb then return tostring(tb.Text) end
+    local tl = btn:FindFirstChild("TextLabel", true)
+    if tl then return tostring(tl.Text) end
+    local ok, t = pcall(function() return btn.Text end)
+    return ok and tostring(t) or ""
+end
+
+local function isMakingHoney()
+    local txt = buttonText(getHoneyButton()):lower()
+    return txt:find("stop") ~= nil
+end
+
+local function clickHoneyButton(btn)
+    local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+    end)
+    task.wait(0.06)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+    end)
+end
+
 local function tryConvert()
-    local prompt = findConvertPrompt()
-    if not prompt then
-        warn("[FARM] Convert prompt not found")
+    local btn = getHoneyButton()
+    if btn then print("[FARM] Hive button text: " .. buttonText(btn)) end
+    if isMakingHoney() then return true end
+
+    local used = false
+    if btn then
+        clickHoneyButton(btn)
+        used = true
+    end
+    task.wait(0.35)
+    if not isMakingHoney() then
+        -- резерв: клавиша E у улья
+        vimKey(Enum.KeyCode.E, true)
+        task.wait(0.3)
+        vimKey(Enum.KeyCode.E, false)
+        used = true
+    end
+
+    local startBag = getBag()
+    local t0 = tick()
+    local started = false
+    while tick() - t0 < 2 and running do
+        task.wait(0.1)
+        if isMakingHoney() then started = true; break end
+        if getBag() < startBag - 0.02 then started = true; break end
+    end
+    if not started then
+        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ")")
         return false
     end
-    local ok = pcall(function()
-        prompt:InputHoldBegin()
-        task.wait(0.5)
-        prompt:InputHoldEnd()
-    end)
-    if not ok then
-        vimKey(Enum.KeyCode.E, true)
-        task.wait(0.5)
-        vimKey(Enum.KeyCode.E, false)
+
+    -- ждём, пока сумка опустеет
+    t0 = tick()
+    while running and tick() - t0 < CONVERT_WAIT do
+        task.wait(0.25)
+        if getBag() <= 0.02 then break end
+        if not isMakingHoney() and tick() - t0 > 1 and getBag() < startBag then break end
     end
+    print(string.format("[FARM] Convert done, bag now %.0f%%", getBag() * 100))
     return true
 end
