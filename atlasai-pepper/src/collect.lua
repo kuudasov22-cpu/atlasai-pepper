@@ -124,7 +124,7 @@ local function placeSprinklers()
             fieldCenter.X + math.cos(a) * half,
             fieldCenter.Y,
             fieldCenter.Z + math.sin(a) * half))
-        walkTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
+        navTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
         if not running then return true end
         vimKey(Enum.KeyCode.Three, true)
         task.wait(0.05)

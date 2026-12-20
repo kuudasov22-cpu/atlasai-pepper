@@ -97,7 +97,7 @@ local function farmStep()
         local token = findBestToken()
         if token then
             state = "token: " .. token.Name
-            walkTo(token.Position, TOKEN_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
+            navTo(token.Position, TOKEN_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
             addToBlacklist(token.Position, 4)
             tokenCollected = tokenCollected + 1
             cachedToken = nil
@@ -111,7 +111,7 @@ local function farmStep()
         local flame = findNearestFlame()
         if flame then
             state = "fire/inferno"
-            walkTo(groundPoint(flame.Position), FLAME_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
+            navTo(groundPoint(flame.Position), FLAME_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
             dwellFrames(4)
             return
         end
@@ -123,7 +123,7 @@ local function farmStep()
         if flower then
             local fp = flower.Position
             state = string.format("flower %.0f,%.0f", fp.X, fp.Z)
-            walkTo(groundPoint(fp), FLOWER_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
+            navTo(groundPoint(fp), FLOWER_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
             addToBlacklist(fp, BLACKLIST_FLOWER_RADIUS)
             dwellFrames(4)
             return
@@ -143,7 +143,7 @@ local function farmStep()
     if patternIndex > #patternPoints then patternIndex = 1 end
     state = string.format("%s %d/%d", config.pattern, shown, #patternPoints)
 
-    walkTo(target, FARM_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
+    navTo(target, FARM_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
 
     if (config.pattern == "Center" or config.pattern == "Precise") and running then
         while running do
