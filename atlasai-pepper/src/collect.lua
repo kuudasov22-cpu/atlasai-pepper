@@ -278,60 +278,60 @@ local function pressE()
 end
 
 local function tryConvert()
-    local btn = getHoneyButton()
-    if btn then print("[FARM] Hive button text: " .. buttonText(btn)) end
-    if isMakingHoney() then return true end
+    if not isMakingHoney() then
+        local btn = getHoneyButton()
+        if btn then print("[FARM] Hive button text: " .. buttonText(btn)) end
+        local startBag = getBag()
+        local method = "none"
 
-    local startBag = getBag()
-    local method = "none"
-    local t0 = tick()
-
-    -- 1) клик мышью через VirtualInputManager
-    if btn then
-        clickHoneyButton(btn)
-        method = "VIM click"
-    end
-    t0 = tick()
-    while tick() - t0 < 0.45 and running do
-        task.wait(0.08)
-        if isMakingHoney() or getBag() < startBag - 0.01 then break end
-    end
-
-    -- 2) резерв: напрямую вызвать обработчики кнопки
-    if running and not isMakingHoney() and getBag() >= startBag - 0.01 and btn then
-        local fired = fireButtonSignals(btn)
-        if fired then method = "button handlers" end
-        t0 = tick()
+        -- 1) клик мышью через VirtualInputManager
+        if btn then
+            clickHoneyButton(btn)
+            method = "VIM click"
+        end
+        local t0 = tick()
         while tick() - t0 < 0.45 and running do
             task.wait(0.08)
             if isMakingHoney() or getBag() < startBag - 0.01 then break end
         end
+
+        -- 2) резерв: напрямую вызвать обработчики кнопки
+        if running and not isMakingHoney() and getBag() >= startBag - 0.01 and btn then
+            local fired = fireButtonSignals(btn)
+            if fired then method = "button handlers" end
+            t0 = tick()
+            while tick() - t0 < 0.45 and running do
+                task.wait(0.08)
+                if isMakingHoney() or getBag() < startBag - 0.01 then break end
+            end
+        end
+
+        -- 3) резерв: клавиша E
+        if running and not isMakingHoney() and getBag() >= startBag - 0.01 then
+            pressE()
+            method = "key E"
+        end
+
+        local started = false
+        t0 = tick()
+        while tick() - t0 < 3 and running do
+            task.wait(0.1)
+            if isMakingHoney() then started = true; break end
+            if getBag() < startBag - 0.02 then started = true; break end
+        end
+        if not started then
+            warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ", method=" .. method .. ")")
+            return false
+        end
+        print("[FARM] Convert started via " .. method)
+    else
+        print("[FARM] Convert already running — waiting")
     end
 
-    -- 3) резерв: клавиша E
-    if running and not isMakingHoney() and getBag() >= startBag - 0.01 then
-        pressE()
-        method = "key E"
-    end
-
-    local started = false
-    t0 = tick()
-    while tick() - t0 < 3 and running do
-        task.wait(0.1)
-        if isMakingHoney() then started = true; break end
-        if getBag() < startBag - 0.02 then started = true; break end
-    end
-    if not started then
-        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ", method=" .. method .. ")")
-        return false
-    end
-    print("[FARM] Convert started via " .. method)
-
-    -- Ждём, пока сумка реально опустеет. Раньше выходили через 1 с и уходили
-    -- на поле с недоработанным мёдом — теперь ждём до конца (или до STOP).
+    -- Ждём, пока сумка реально опустеет (до CONVERT_WAIT секунд).
     local lastBag = getBag()
     local stable = 0
-    t0 = tick()
+    local t0 = tick()
     while running and tick() - t0 < CONVERT_WAIT do
         task.wait(0.25)
         local b = getBag()

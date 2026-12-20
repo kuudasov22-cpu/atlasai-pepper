@@ -97,8 +97,7 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     return false
 end
 
--- Ходьба с обходом стен: A* по сетке (navPlan), затем MoveTo по точкам пути.
--- Если A* не смог (нет Raycast или цель слишком далеко) — обычная ходьба напрямую.
+-- Ходьба к цели: сначала прямо (walkTo), при застревании — обход через A*.
 local function navTo(target, arriveRadius, factor, onFrame, use3D)
     local arrive = arriveRadius or FARM_ARRIVE_RADIUS
     local root = getRoot()
@@ -111,12 +110,14 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
     if flatDist(target, root.Position) <= arrive then return true end
 
     local factorN = factor or WALK_TIME_FACTOR
-    local attempts = 0
-    local replans = 0
-    local noProgress = 0
-    local lastPlanPos = nil
 
-    while running and attempts < 4 and replans < 10 do
+    -- 1) Идём напрямую: быстро и без остановок (в поле стен нет)
+    if walkTo(target, arrive, math.min(factorN, 1.6), onFrame, use3D) then return true end
+    if not running then return false end
+
+    -- 2) Застряли: A* обход по сетке (до 2 попыток)
+    local attempts = 0
+    while running and attempts < 2 do
         attempts = attempts + 1
         root = getRoot()
         hum = getHum()
@@ -125,20 +126,7 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
         if flatDist(target, pos) <= arrive then return true end
 
         local path = navPlan(pos, target)
-        if not path or #path == 0 then
-            -- A* не смог: идём напрямую старым способом
-            return walkTo(target, arrive, factorN, onFrame, use3D)
-        end
-
-        if lastPlanPos and flatDist(pos, lastPlanPos) < 2 then
-            noProgress = noProgress + 1
-        else
-            noProgress = 0
-        end
-        lastPlanPos = pos
-        if noProgress >= 3 then
-            return false
-        end
+        if not path or #path == 0 then return false end
 
         local speed = math.max(hum.WalkSpeed or 16, 8)
         local pathLen = 0
@@ -148,12 +136,11 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
             prev = p
         end
         local frames = 0
-        local maxFrames = math.ceil(((pathLen / speed) * factorN + 4) * 60)
+        local maxFrames = math.ceil(((pathLen / speed) * factorN + 2) * 60)
 
         local idx = 1
         local st = newStepper()
         local stuckCount = 0
-        local reached = false
 
         while frames < maxFrames and running do
             root = getRoot()
@@ -166,17 +153,13 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
             end
 
             local wp = path[idx]
-            if not wp then
-                reached = true
-                break
-            end
+            if not wp then break end
 
             if flatDist(wp, pos) <= 2.2 then
                 idx = idx + 1
                 st = newStepper()
                 stuckCount = 0
             else
-                -- уступ впереди: один прыжок с земли, с паузой JUMP_COOLDOWN
                 if wp.Y > pos.Y + 1.4 and not isAirborne(hum) and tick() - lastJump >= JUMP_COOLDOWN then
                     lastJump = tick()
                     pcall(function() hum.Jump = true end)
@@ -202,26 +185,9 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
             frames = frames + 1
             task.wait()
         end
-
-        if not running then return false end
-        root = getRoot()
-        if root and flatDist(target, root.Position) <= arrive + 1 then
-            local h = getHum()
-            if h and root then pcall(function() h:MoveTo(root.Position) end) end
-            return true
-        end
-        if reached then
-            -- дошли до конца пути, но цель чуть дальше: ещё один короткий план
-            replans = replans + 1
-            attempts = attempts - 1
-        else
-            -- застряли или вышло время: перепланируем от текущей позиции
-            replans = replans + 1
-            attempts = attempts - 1
-            task.wait(0.05)
-        end
     end
-    return false
+    root = getRoot()
+    return root and flatDist(target, root.Position) <= arrive + 1
 end
 
 -- ============ МАРШРУТ ============
@@ -267,9 +233,9 @@ local function routeJump(hum)
 end
 
 -- Проход по точкам маршрута от from до to с шагом step (+1 / -1).
--- Возвращает true, если маршрут пройден, false — если застряли (тогда идём напрямую).
+-- Маршрут уже обходит стены, поэтому идём к точкам напрямую (walkTo) без A*.
+-- A* подключается только если на точке застряли.
 local function followRoute(from, to, step, label)
-    local fails = 0
     local i = from
     local guard = 0
     while guard < 400 do
@@ -288,55 +254,23 @@ local function followRoute(from, to, step, label)
             local target = Vector3.new(p.x, p.y, p.z)
             local radius = p.jump and JUMP_ARRIVE_RADIUS or POINT_ARRIVE_RADIUS
 
-            -- Прыжок на точке с флагом jump: один раз, без повторов и без Space.
-            if p.jump then
-                local hum = getHum()
-                if hum then
-                    routeJump(hum)
-                    local airFrames = 0
-                    while airFrames < 6 and running do
-                        task.wait()
-                        hum = getHum()
-                        if not hum or isAirborne(hum) then break end
-                        airFrames = airFrames + 1
-                    end
-                end
-            end
-
-            -- Идём к точке по A*-сетке: стены и углы обходятся, а не таранятся.
-            local ok = navTo(target, radius, ROUTE_TIME_FACTOR, nil, false)
+            local ok = walkTo(target, radius, ROUTE_TIME_FACTOR, nil, false)
             if not ok and running then
                 local hum = getHum()
                 if hum then routeJump(hum) end
-                task.wait(0.15)
-                ok = navTo(target, radius + 2, ROUTE_TIME_FACTOR, nil, false)
+                task.wait(0.1)
+                ok = walkTo(target, radius + 2.5, ROUTE_TIME_FACTOR, nil, false)
             end
-
-            if ok or not running then
-                fails = 0
-            else
+            if not ok and running then
+                -- застряли на точке: один раз пробуем обход A*
+                ok = navTo(target, radius + 1.5, ROUTE_TIME_FACTOR, nil, false)
+            end
+            if p.jump and running then
+                local hum = getHum()
+                if hum then routeJump(hum) end
+            end
+            if not ok and running then
                 warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
-                fails = fails + 1
-                if fails >= 3 then
-                    -- Три точки подряд не дались: прыгаем к опорной точке дальше по маршруту.
-                    local skipTo = i + step * 4
-                    local done = false
-                    if (step > 0 and skipTo <= to) or (step < 0 and skipTo >= to) then
-                        local fp = routePoints[skipTo]
-                        if fp then
-                            local ft = Vector3.new(fp.x, fp.y, fp.z)
-                            if navTo(ft, POINT_ARRIVE_RADIUS + 3, ROUTE_TIME_FACTOR, nil, false) then
-                                i = skipTo
-                                fails = 0
-                                done = true
-                            end
-                        end
-                    end
-                    if not done then
-                        warn(string.format("[ROUTE] %s: stuck near point %d — walking direct", label, i))
-                        return false
-                    end
-                end
             end
         end
         i = i + step

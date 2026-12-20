@@ -52,21 +52,12 @@ local function farmStep()
         print(string.format("[FARM] Bag full (%.0f%%) — going to hive", getBag() * 100))
         state = "to hive"
         if travelToHive() then
-            task.wait(0.4)
+            task.wait(0.3)
             state = "converting"
             local ok = tryConvert()
-            if ok then convertCount = convertCount + 1 end
-            -- Не уходим с улья, пока сумка не опустеет: дожимаем конверт
-            local tries = 0
-            while running and getBag() > 0.04 and tries < 5 do
-                tries = tries + 1
-                state = "converting"
-                task.wait(0.5)
-                ok = tryConvert()
-                if ok and getBag() <= 0.04 then break end
-            end
-            if running and getBag() > 0.04 then
-                warn(string.format("[FARM] Convert unfinished (bag %.0f%%) — retry later", getBag() * 100))
+            if ok then
+                convertCount = convertCount + 1
+            else
                 convertBlockUntil = tick() + CONVERT_RETRY_DELAY
             end
             task.wait(0.4)
@@ -78,6 +69,8 @@ local function farmStep()
         if running and getBag() <= 0.04 then
             print("[FARM] Going back to Pepper Patch")
             travelToField()
+        elseif running then
+            print("[FARM] Bag not empty — staying at hive to retry convert")
         end
         return
     end

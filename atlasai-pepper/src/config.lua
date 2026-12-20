@@ -7,7 +7,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.7.0"
+local VERSION = "2.8.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -41,7 +41,7 @@ local WALK_TIME_FACTOR = 3
 local JUMP_COOLDOWN = 1.6          -- пауза между прыжками (без двойных прыжков), сек
 local CONVERT_WAIT = 90            -- сколько ждать конвертацию мёда, сек
 local HIVE_ARRIVE_RADIUS = 18      -- радиус "у своего улья"
-local CONVERT_RETRY_DELAY = 15     -- если конверт не сработал — не бегать туда-сюда, сек
+local CONVERT_RETRY_DELAY = 4      -- пауза перед повтором конверта, сек
 local FLAME_RADIUS = 35
 
 local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise", "Center" }
