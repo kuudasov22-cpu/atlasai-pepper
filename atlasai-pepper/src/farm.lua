@@ -1,7 +1,8 @@
 --[[ src/farm.lua
  Фарм-цикл: автофарм мёда на Pepper Patch.
  Приоритеты (простой ИИ выбора цели): конверт при полной сумке → спринклеры →
- токены (Inferno) → огонь/Inferno → ближайшая необработанная группа цветов → паттерн.
+ марки (Pollen/Honey Mark) → токены (Token Link, Inferno, бусты) →
+ огонь/Inferno/Fire Mask → ближайшая необработанная группа цветов → паттерн.
  Всё перемещение — ходьба (Humanoid:MoveTo), без полётов.
 ]]
 
@@ -101,7 +102,36 @@ local function farmStep()
         return
     end
 
-    -- Токены (Inferno в приоритете)
+    -- Бусты-марки: встаём в Pollen Mark / Honey Mark и стоим в нём, пока он есть
+    if config.marks ~= false then
+        local mark = findMark()
+        if mark then
+            state = "mark: " .. mark.kind
+            print("[FARM] Standing in " .. mark.kind .. " mark")
+            navTo(groundPoint(mark.position), 3.5, WALK_TIME_FACTOR, farmFrame, false)
+            local mt0 = tick()
+            while running and tick() - mt0 < 12 do
+                local r = getRoot()
+                if not r then break end
+                if config.convert and getBag() >= (config.convertAt / 100 - 0.01) then break end
+                local m = findMark()
+                if not m then break end
+                local mp = groundPoint(m.position)
+                local flat = Vector3.new(r.Position.X - mp.X, 0, r.Position.Z - mp.Z).Magnitude
+                if flat > 3 then
+                    pcall(function() hum:MoveTo(mp) end)
+                else
+                    pcall(function() hum:MoveTo(r.Position) end)
+                end
+                faceFieldCenter()
+                doClick()
+                task.wait(CLICK_INTERVAL)
+            end
+            return
+        end
+    end
+
+    -- Токены (Token Link первый, потом Inferno и бусты)
     if config.tokens then
         local token = findBestToken()
         if token then
@@ -115,13 +145,30 @@ local function farmStep()
         end
     end
 
-    -- Огонь / Inferno
+    -- Огонь / Inferno / Fire Mask (Ignite): стоим в огне, пока он есть.
+    -- Огонь живёт 4 с и собирает пыльцу — надо стоять в нём и кликать.
     if config.fires then
         local flame = findNearestFlame()
         if flame then
             state = "fire/inferno"
-            navTo(groundPoint(flame.Position), FLAME_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
-            dwellFrames(4)
+            local fpos = flame.Position
+            navTo(groundPoint(fpos), FLAME_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
+            local ft0 = tick()
+            while running and tick() - ft0 < 2.5 do
+                local r = getRoot()
+                if not r then break end
+                if config.convert and getBag() >= (config.convertAt / 100 - 0.01) then break end
+                local gp = groundPoint(fpos)
+                local flat = Vector3.new(r.Position.X - gp.X, 0, r.Position.Z - gp.Z).Magnitude
+                if flat > 2.5 then
+                    pcall(function() hum:MoveTo(gp) end)
+                else
+                    pcall(function() hum:MoveTo(r.Position) end)
+                end
+                faceFieldCenter()
+                doClick()
+                task.wait(CLICK_INTERVAL)
+            end
             return
         end
     end

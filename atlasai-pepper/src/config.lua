@@ -7,7 +7,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.8.0"
+local VERSION = "2.9.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -48,14 +48,22 @@ local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise"
 local CONVERT_VALUES = { 50, 75, 90, 100 }
 
 local TOKEN_PRIORITY = {
-    ["Inferno"] = 200,
-    ["Rage"] = 100,
-    ["Melody"] = 95,
-    ["Focus"] = 90,
-    ["Red Bomb"] = 70,
-    ["Buzz Bomb"] = 60,
-    ["Blue Bomb"] = 50,
+    ["Token Link"] = 400,
+    ["Inferno"] = 300,
+    ["Instant Conversion"] = 220,
+    ["Pollen Mark"] = 200,
+    ["Honey Mark"] = 200,
+    ["Rage"] = 120,
+    ["Melody"] = 110,
+    ["Focus"] = 100,
+    ["Red Bomb"] = 80,
+    ["Buzz Bomb"] = 70,
+    ["Blue Bomb"] = 60,
     ["Bomb"] = 50,
+    ["Star Jelly"] = 40,
+    ["Snowflake"] = 30,
+    ["Ticket"] = 20,
+    ["Honey"] = 10,
 }
 
 local DEFAULTS = {
@@ -67,6 +75,7 @@ local DEFAULTS = {
     fires = true,
     faceCenter = true,
     routeTravel = true,
+    marks = true,
 }
 
 local config = {}
@@ -94,4 +103,6 @@ local convertCount = 0
 local convertBlockUntil = 0
 local cachedFlame = nil
 local lastFlameScan = 0
+local cachedMark = nil
+local lastMarkScan = 0
 local lastJump = 0

@@ -100,8 +100,9 @@ end
 
 local function getTokenPriority(name)
     local lower = name:lower()
+    local best = 1
     for key, score in pairs(TOKEN_PRIORITY) do
-        if lower:find(key:lower()) then return score end
+        if lower:find(key:lower(), 1, true) and score > best then best = score end
     end
-    return 1
+    return best
 end

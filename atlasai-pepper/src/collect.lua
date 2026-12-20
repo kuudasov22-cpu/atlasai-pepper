@@ -66,8 +66,8 @@ local function findBestToken()
             if dist <= TOKEN_RADIUS and distToField <= FIELD_SCAN_RADIUS then
                 if not isBlacklisted(tp) then
                     local prio = getTokenPriority(obj.Name)
-                    local infernoBonus = obj.Name:lower():find("inferno") and 500 or 0
-                    local score = prio * 2 + infernoBonus + distToField * 0.5 - dist * 0.3
+                    -- Приоритет важнее расстояния: Token Link > Inferno > бусты и т.д.
+                    local score = prio * 3 - dist * 0.3 + distToField * 0.1
                     if score > bestScore then
                         bestScore = score
                         best = part
@@ -105,7 +105,87 @@ local function findNearestFlame()
     return best
 end
 
+-- ============ МАРКИ-БУСТЫ (Pollen Mark / Honey Mark) ============
+-- Марк — объект на поле (живёт ~7 с). В нём надо стоять: даёт бафф на сбор/конверт.
+local function markKind(name)
+    local l = name:lower()
+    if l:find("pollen", 1, true) and l:find("mark", 1, true) then return "pollen" end
+    if l:find("honey", 1, true) and l:find("mark", 1, true) then return "honey" end
+    return nil
+end
+
+local function findMark()
+    if tick() - lastMarkScan < 0.35 then return cachedMark end
+    lastMarkScan = tick()
+    cachedMark = nil
+    local root = getRoot()
+    if not root then return nil end
+    local rootPos = root.Position
+    local best, bestDist = nil, math.huge
+    local function consider(obj)
+        if obj:IsA("BasePart") then
+            local kind = markKind(obj.Name)
+            if kind then
+                local p = obj.Position
+                local distToField = fieldCenter and (p - fieldCenter).Magnitude or 999
+                if distToField <= FIELD_SCAN_RADIUS then
+                    local d = (p - rootPos).Magnitude
+                    if d < bestDist then
+                        bestDist = d
+                        best = { part = obj, position = p, kind = kind }
+                    end
+                end
+            end
+        end
+    end
+    for _, obj in ipairs(workspace:GetChildren()) do
+        pcall(function()
+            local l = obj.Name:lower()
+            if l:find("mark", 1, true) then
+                if obj:IsA("BasePart") then
+                    consider(obj)
+                else
+                    for _, d in ipairs(obj:GetDescendants()) do consider(d) end
+                end
+            elseif obj:IsA("Folder") and (l:find("effect", 1, true) or l:find("token", 1, true)) then
+                for _, d in ipairs(obj:GetChildren()) do consider(d) end
+            end
+        end)
+    end
+    cachedMark = best
+    return best
+end
+
 -- ============ СПРИНКЛЕРЫ (слот 3, 3 золотых штуки) ============
+-- Прыжок с земли для установки спринклера в воздухе.
+-- Возвращает true, если персонаж оторвался от земли.
+local function jumpForSprinkler()
+    local hum = getHum()
+    if not hum then return false end
+    if isAirborne(hum) then return true end
+    local jw = tick()
+    while running and tick() - jw < JUMP_COOLDOWN + 0.5 do
+        hum = getHum()
+        if not hum then return false end
+        if isAirborne(hum) then return true end
+        if tick() - lastJump >= JUMP_COOLDOWN then
+            lastJump = tick()
+            pcall(function() hum.Jump = true end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+            vimKey(Enum.KeyCode.Space, true)
+            task.wait(0.05)
+            vimKey(Enum.KeyCode.Space, false)
+            local aw = tick()
+            while running and tick() - aw < 0.6 do
+                task.wait(0.03)
+                hum = getHum()
+                if not hum or isAirborne(hum) then return true end
+            end
+        end
+        task.wait(0.05)
+    end
+    return isAirborne(getHum())
+end
 -- Поставить спринклер: активировать инструмент (слот 3) или клик в центр экрана.
 local function placeSprinklerClick()
     local char = getChar()
@@ -146,7 +226,8 @@ local function placeSprinklers()
             fieldCenter.X + math.cos(a) * ring,
             fieldCenter.Y,
             fieldCenter.Z + math.sin(a) * ring))
-        navTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
+        -- Идём БЕЗ кликов: иначе старый спринклер в руке ставится на ходу
+        navTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, nil, false)
         if not running then return true end
 
         -- Выбрать слот 3 (спринклер)
@@ -156,18 +237,12 @@ local function placeSprinklers()
         task.wait(0.25)
 
         if i > 0 then
-            -- Прыжок с земли, ждём кулдаун и отрыв от земли
-            local hum = getHum()
-            local jw = tick()
-            while running and hum and not isAirborne(hum) and tick() - jw < JUMP_COOLDOWN + 0.3 do
-                if tick() - lastJump >= JUMP_COOLDOWN then
-                    lastJump = tick()
-                    pcall(function() hum.Jump = true end)
-                end
-                task.wait(0.05)
-                hum = getHum()
+            -- 2-й и 3-й: СНАЧАЛА прыжок, потом ставим (только в воздухе)
+            local airborne = jumpForSprinkler()
+            if not airborne then
+                warn("[FARM] Sprinkler jump failed — placing on ground")
             end
-            task.wait(0.08)
+            task.wait(0.05)
         end
 
         placeSprinklerClick()
