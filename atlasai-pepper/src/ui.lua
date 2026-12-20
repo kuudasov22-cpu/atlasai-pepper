@@ -1,35 +1,41 @@
 --[[ src/ui.lua
- GUI AtlasAI Pepper: тёмная карточка, акцент-зелёный, прогресс сумки,
- переключатели-свитчи, сворачивание окна.
+ GUI AtlasAI Pepper v2.5: стиль CS-читов — компактное тёмное окно,
+ вкладки MAIN / FARM / CONFIG, квадратные чекбоксы, селекторы со стрелками,
+ акцент-оранжевый, перетаскивание за шапку, сворачивание.
  В конце — старт: загрузка конфига, поиск поля, загрузка маршрута.
 ]]
 
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
-local ACCENT = Color3.fromRGB(46, 230, 107)
-local ACCENT_DIM = Color3.fromRGB(22, 105, 52)
-local BG = Color3.fromRGB(11, 13, 17)
-local CARD = Color3.fromRGB(20, 24, 30)
-local CARD_HOVER = Color3.fromRGB(28, 34, 42)
-local CARD2 = Color3.fromRGB(30, 42, 36)
-local TEXT = Color3.fromRGB(236, 245, 239)
-local MUTED = Color3.fromRGB(128, 143, 134)
-local DANGER = Color3.fromRGB(235, 72, 72)
-local DANGER_DIM = Color3.fromRGB(110, 36, 36)
-local TRACK_OFF = Color3.fromRGB(46, 54, 64)
-local WIDTH = 344
-local HEADER_H = 58
+local ACCENT = Color3.fromRGB(255, 138, 28)
+local ACCENT_DIM = Color3.fromRGB(86, 46, 12)
+local BG = Color3.fromRGB(12, 13, 16)
+local PANEL = Color3.fromRGB(21, 23, 28)
+local ROW = Color3.fromRGB(27, 30, 36)
+local ROW_HOVER = Color3.fromRGB(36, 40, 48)
+local BORDER = Color3.fromRGB(44, 48, 58)
+local TEXT = Color3.fromRGB(234, 237, 242)
+local MUTED = Color3.fromRGB(126, 133, 146)
+local DIM = Color3.fromRGB(90, 96, 108)
+local DANGER = Color3.fromRGB(235, 70, 70)
+local DANGER_DIM = Color3.fromRGB(120, 34, 34)
+local TRACK = Color3.fromRGB(40, 44, 54)
+local WIDTH = 372
+local HEADER_H = 38
+local TAB_H = 30
+local ROW_H = 30
 
 local function corner(parent, radius)
     local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, radius or 8)
+    c.CornerRadius = UDim.new(0, radius or 6)
     c.Parent = parent
     return c
 end
 
 local function stroke(parent, color, thickness, transparency)
     local s = Instance.new("UIStroke")
-    s.Color = color or Color3.fromRGB(50, 62, 54)
+    s.Color = color or BORDER
     s.Thickness = thickness or 1
     s.Transparency = transparency or 0
     s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -39,8 +45,20 @@ end
 
 local function tween(obj, time, props)
     pcall(function()
-        TweenService:Create(obj, TweenInfo.new(time or 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+        TweenService:Create(obj, TweenInfo.new(time or 0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
     end)
+end
+
+local function label(parent, text, size, color, font, xAlign)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Text = text or ""
+    l.TextSize = size or 11
+    l.TextColor3 = color or TEXT
+    l.Font = font or Enum.Font.Gotham
+    l.TextXAlignment = xAlign or Enum.TextXAlignment.Left
+    l.Parent = parent
+    return l
 end
 
 local pg = LocalPlayer:WaitForChild("PlayerGui")
@@ -60,67 +78,59 @@ main.Position = UDim2.new(0, 20, 0, 36)
 main.BackgroundColor3 = BG
 main.BorderSizePixel = 0
 main.Parent = gui
-corner(main, 14)
-stroke(main, Color3.fromRGB(40, 120, 66), 1)
+corner(main, 6)
+stroke(main, Color3.fromRGB(70, 74, 86), 1)
 
--- ============ ЗАГОЛОВОК ============
+-- ============ ШАПКА ============
 local header = Instance.new("Frame")
 header.Size = UDim2.new(1, 0, 0, HEADER_H)
-header.BackgroundColor3 = Color3.fromRGB(15, 34, 22)
+header.BackgroundColor3 = PANEL
 header.BorderSizePixel = 0
 header.Parent = main
-corner(header, 14)
-local headerGrad = Instance.new("UIGradient")
-headerGrad.Color = ColorSequence.new(Color3.fromRGB(22, 74, 42), Color3.fromRGB(12, 20, 16))
-headerGrad.Rotation = 25
-headerGrad.Parent = header
+corner(header, 6)
 
-local logoDot = Instance.new("Frame")
-logoDot.Size = UDim2.new(0, 10, 0, 10)
-logoDot.Position = UDim2.new(0, 14, 0, 24)
-logoDot.BackgroundColor3 = ACCENT
-logoDot.BorderSizePixel = 0
-logoDot.Parent = header
-corner(logoDot, 5)
-stroke(logoDot, ACCENT, 1, 0.4)
+local headerLine = Instance.new("Frame")
+headerLine.Size = UDim2.new(1, 0, 0, 2)
+headerLine.Position = UDim2.new(0, 0, 1, -2)
+headerLine.BackgroundColor3 = ACCENT
+headerLine.BorderSizePixel = 0
+headerLine.Parent = header
 
-local title = Instance.new("TextLabel")
-title.BackgroundTransparency = 1
-title.Size = UDim2.new(1, -102, 0, 22)
-title.Position = UDim2.new(0, 32, 0, 9)
-title.Text = "AtlasAI Pepper"
-title.TextColor3 = TEXT
-title.TextSize = 16
-title.Font = Enum.Font.GothamBold
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = header
+local logoBar = Instance.new("Frame")
+logoBar.Size = UDim2.new(0, 3, 0, 16)
+logoBar.Position = UDim2.new(0, 10, 0, 10)
+logoBar.BackgroundColor3 = ACCENT
+logoBar.BorderSizePixel = 0
+logoBar.Parent = header
 
-local subtitle = Instance.new("TextLabel")
-subtitle.BackgroundTransparency = 1
-subtitle.Size = UDim2.new(1, -102, 0, 14)
-subtitle.Position = UDim2.new(0, 32, 0, 31)
-subtitle.Text = "Pepper Patch  •  Legit Walk  •  v" .. VERSION
-subtitle.TextColor3 = Color3.fromRGB(150, 200, 165)
-subtitle.TextSize = 9
-subtitle.Font = Enum.Font.Gotham
-subtitle.TextXAlignment = Enum.TextXAlignment.Left
-subtitle.Parent = header
+local title = label(header, "ATLAS AI", 14, ACCENT, Enum.Font.GothamBlack)
+title.Size = UDim2.new(0, 90, 0, 18)
+title.Position = UDim2.new(0, 20, 0, 9)
+
+local title2 = label(header, "// PEPPER PATCH", 11, MUTED, Enum.Font.GothamBold)
+title2.Size = UDim2.new(0, 160, 0, 18)
+title2.Position = UDim2.new(0, 88, 0, 10)
+
+local verLabel = label(header, "v" .. VERSION, 10, DIM, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+verLabel.Size = UDim2.new(0, 40, 0, 18)
+verLabel.Position = UDim2.new(1, -70, 0, 10)
 
 local collapseBtn = Instance.new("TextButton")
-collapseBtn.Size = UDim2.new(0, 26, 0, 26)
-collapseBtn.Position = UDim2.new(1, -38, 0, 16)
-collapseBtn.BackgroundColor3 = Color3.fromRGB(24, 44, 32)
+collapseBtn.Size = UDim2.new(0, 22, 0, 22)
+collapseBtn.Position = UDim2.new(1, -30, 0, 8)
+collapseBtn.BackgroundColor3 = ROW
 collapseBtn.BorderSizePixel = 0
 collapseBtn.Text = "–"
 collapseBtn.TextColor3 = TEXT
-collapseBtn.TextSize = 16
+collapseBtn.TextSize = 15
 collapseBtn.Font = Enum.Font.GothamBold
 collapseBtn.AutoButtonColor = false
 collapseBtn.Parent = header
-corner(collapseBtn, 7)
+corner(collapseBtn, 4)
+collapseBtn.MouseEnter:Connect(function() tween(collapseBtn, 0.1, { BackgroundColor3 = ROW_HOVER }) end)
+collapseBtn.MouseLeave:Connect(function() tween(collapseBtn, 0.1, { BackgroundColor3 = ROW }) end)
 
--- Перетаскивание окна за заголовок (Draggable устарел и не используется)
-local UserInputService = game:GetService("UserInputService")
+-- Перетаскивание окна за шапку (Draggable устарел и не используется)
 local dragging = false
 local dragStartPos = nil
 local dragStartMain = nil
@@ -147,197 +157,175 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 
--- ============ ТЕЛО ============
-local body = Instance.new("Frame")
-body.Position = UDim2.new(0, 0, 0, HEADER_H)
-body.Size = UDim2.new(1, 0, 0, 0)
-body.BackgroundTransparency = 1
-body.Parent = main
+-- ============ ВКЛАДКИ ============
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, 0, 0, TAB_H)
+tabBar.Position = UDim2.new(0, 0, 0, HEADER_H)
+tabBar.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+tabBar.BorderSizePixel = 0
+tabBar.Parent = main
 
-local y = 10
+local tabLine = Instance.new("Frame")
+tabLine.Size = UDim2.new(1, 0, 0, 1)
+tabLine.Position = UDim2.new(0, 0, 1, -1)
+tabLine.BackgroundColor3 = BORDER
+tabLine.BorderSizePixel = 0
+tabLine.Parent = tabBar
 
--- ---------- Карточка статуса ----------
-local statusCard = Instance.new("Frame")
-statusCard.Size = UDim2.new(1, -24, 0, 94)
-statusCard.Position = UDim2.new(0, 12, 0, y)
-statusCard.BackgroundColor3 = CARD
-statusCard.BorderSizePixel = 0
-statusCard.Parent = body
-corner(statusCard, 10)
-stroke(statusCard, Color3.fromRGB(36, 46, 40), 1)
+local TABS = {}
+local TAB_ORDER = { "main", "farm", "config" }
+local TAB_NAMES = { main = "MAIN", farm = "FARM", config = "CONFIG" }
+local collapsible = {}
+local activeTab = "main"
+local collapsed = false
 
-local dot = Instance.new("Frame")
-dot.Size = UDim2.new(0, 8, 0, 8)
-dot.Position = UDim2.new(0, 14, 0, 14)
-dot.BackgroundColor3 = MUTED
-dot.BorderSizePixel = 0
-dot.Parent = statusCard
-corner(dot, 4)
-
-local statusLabel = Instance.new("TextLabel")
-statusLabel.BackgroundTransparency = 1
-statusLabel.Size = UDim2.new(1, -110, 0, 18)
-statusLabel.Position = UDim2.new(0, 28, 0, 9)
-statusLabel.Text = "IDLE"
-statusLabel.TextColor3 = TEXT
-statusLabel.TextSize = 12
-statusLabel.Font = Enum.Font.GothamBold
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-statusLabel.Parent = statusCard
-
-local bagLabel = Instance.new("TextLabel")
-bagLabel.BackgroundTransparency = 1
-bagLabel.Size = UDim2.new(0, 84, 0, 18)
-bagLabel.Position = UDim2.new(1, -96, 0, 9)
-bagLabel.Text = "Bag 0%"
-bagLabel.TextColor3 = ACCENT
-bagLabel.TextSize = 12
-bagLabel.Font = Enum.Font.GothamBold
-bagLabel.TextXAlignment = Enum.TextXAlignment.Right
-bagLabel.Parent = statusCard
-
-local barBg = Instance.new("Frame")
-barBg.Size = UDim2.new(1, -28, 0, 10)
-barBg.Position = UDim2.new(0, 14, 0, 36)
-barBg.BackgroundColor3 = Color3.fromRGB(34, 42, 50)
-barBg.BorderSizePixel = 0
-barBg.ClipsDescendants = true
-barBg.Parent = statusCard
-corner(barBg, 5)
-
-local barFill = Instance.new("Frame")
-barFill.Size = UDim2.new(0, 0, 1, 0)
-barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-barFill.BorderSizePixel = 0
-barFill.Parent = barBg
-corner(barFill, 5)
-local barGrad = Instance.new("UIGradient")
-local BAR_GREEN = ColorSequence.new(Color3.fromRGB(28, 200, 92), Color3.fromRGB(90, 255, 150))
-local BAR_GOLD = ColorSequence.new(Color3.fromRGB(255, 170, 40), Color3.fromRGB(255, 225, 110))
-barGrad.Color = BAR_GREEN
-barGrad.Parent = barFill
-
-local statsLabel = Instance.new("TextLabel")
-statsLabel.BackgroundTransparency = 1
-statsLabel.Size = UDim2.new(1, -28, 0, 14)
-statsLabel.Position = UDim2.new(0, 14, 0, 54)
-statsLabel.Text = "Flowers 0  ·  Tokens 0  ·  Converts 0  ·  Route 0"
-statsLabel.TextColor3 = MUTED
-statsLabel.TextSize = 9
-statsLabel.Font = Enum.Font.Gotham
-statsLabel.TextXAlignment = Enum.TextXAlignment.Left
-statsLabel.Parent = statusCard
-
-local hintLabel = Instance.new("TextLabel")
-hintLabel.BackgroundTransparency = 1
-hintLabel.Size = UDim2.new(1, -28, 0, 14)
-hintLabel.Position = UDim2.new(0, 14, 0, 70)
-hintLabel.Text = "Field: searching..."
-hintLabel.TextColor3 = Color3.fromRGB(100, 116, 108)
-hintLabel.TextSize = 9
-hintLabel.Font = Enum.Font.Gotham
-hintLabel.TextXAlignment = Enum.TextXAlignment.Left
-hintLabel.TextTruncate = Enum.TextTruncate.AtEnd
-hintLabel.Parent = statusCard
-
-y = y + 104
-
--- ---------- Кнопка START ----------
-local startBtn = Instance.new("TextButton")
-startBtn.Size = UDim2.new(1, -24, 0, 42)
-startBtn.Position = UDim2.new(0, 12, 0, y)
-startBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-startBtn.BorderSizePixel = 0
-startBtn.Text = "START FARM"
-startBtn.TextColor3 = Color3.fromRGB(8, 24, 14)
-startBtn.TextSize = 14
-startBtn.Font = Enum.Font.GothamBold
-startBtn.AutoButtonColor = false
-startBtn.Parent = body
-corner(startBtn, 10)
-local startGrad = Instance.new("UIGradient")
-startGrad.Color = ColorSequence.new(Color3.fromRGB(60, 245, 125), Color3.fromRGB(24, 190, 88))
-startGrad.Rotation = 90
-startGrad.Parent = startBtn
-
-y = y + 52
-
--- ---------- Секции и строки ----------
-local function addSection(text)
-    local lbl = Instance.new("TextLabel")
-    lbl.BackgroundTransparency = 1
-    lbl.Size = UDim2.new(1, -24, 0, 16)
-    lbl.Position = UDim2.new(0, 16, 0, y + 4)
-    lbl.Text = text
-    lbl.TextColor3 = Color3.fromRGB(110, 130, 118)
-    lbl.TextSize = 9
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = body
-    y = y + 24
+local function applySize()
+    if collapsed then
+        main.Size = UDim2.new(0, WIDTH, 0, HEADER_H)
+        return
+    end
+    local page = TABS[activeTab]
+    local h = page and page.h or 60
+    main.Size = UDim2.new(0, WIDTH, 0, HEADER_H + TAB_H + h)
 end
 
+local function showTab(name)
+    if not TABS[name] then return end
+    activeTab = name
+    for id, page in pairs(TABS) do
+        page.frame.Visible = (id == name)
+    end
+    for id, btn in pairs(collapsible) do
+        local on = (id == name)
+        btn.BackgroundColor3 = on and Color3.fromRGB(28, 30, 36) or Color3.fromRGB(16, 18, 22)
+        btn.TextColor3 = on and ACCENT or MUTED
+        local line = btn:FindFirstChild("TabLine")
+        if line then line.BackgroundColor3 = on and ACCENT or Color3.fromRGB(16, 18, 22) end
+    end
+    applySize()
+end
+
+local function addTabButton(id, index)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1 / #TAB_ORDER, -2, 1, -1)
+    btn.Position = UDim2.new((index - 1) / #TAB_ORDER, 1, 0, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+    btn.BorderSizePixel = 0
+    btn.Text = TAB_NAMES[id]
+    btn.TextColor3 = MUTED
+    btn.TextSize = 11
+    btn.Font = Enum.Font.GothamBold
+    btn.AutoButtonColor = false
+    btn.Parent = tabBar
+
+    local line = Instance.new("Frame")
+    line.Name = "TabLine"
+    line.Size = UDim2.new(1, 0, 0, 2)
+    line.Position = UDim2.new(0, 0, 1, -2)
+    line.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+    line.BorderSizePixel = 0
+    line.Parent = btn
+
+    btn.MouseEnter:Connect(function()
+        if activeTab ~= id then btn.TextColor3 = TEXT end
+    end)
+    btn.MouseLeave:Connect(function()
+        if activeTab ~= id then btn.TextColor3 = MUTED end
+    end)
+    btn.MouseButton1Click:Connect(function()
+        showTab(id)
+    end)
+    collapsible[id] = btn
+    return btn
+end
+
+-- ============ СТРАНИЦЫ ============
 local refreshers = {}
 
-local function addRow(labelText)
+local function addPage(id)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 10)
+    frame.Position = UDim2.new(0, 0, 0, HEADER_H + TAB_H)
+    frame.BackgroundTransparency = 1
+    frame.Visible = false
+    frame.Parent = main
+    local page = { id = id, frame = frame, y = 10, h = 0 }
+    TABS[id] = page
+    return page
+end
+
+local function finishPage(page, pad)
+    page.h = page.y + (pad or 8)
+    page.frame.Size = UDim2.new(1, 0, 0, page.h)
+    applySize()
+end
+
+-- Тонкий разделитель-заголовок секции
+local function addSection(page, text)
+    local lbl = label(page.frame, text, 9, ACCENT, Enum.Font.GothamBold)
+    lbl.Size = UDim2.new(1, -24, 0, 12)
+    lbl.Position = UDim2.new(0, 14, 0, page.y + 2)
+    page.y = page.y + 16
+
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(1, -28, 0, 1)
+    line.Position = UDim2.new(0, 14, 0, page.y)
+    line.BackgroundColor3 = BORDER
+    line.BorderSizePixel = 0
+    line.Parent = page.frame
+    page.y = page.y + 7
+end
+
+-- Базовая строка
+local function addRow(page, labelText)
     local row = Instance.new("TextButton")
-    row.Size = UDim2.new(1, -24, 0, 34)
-    row.Position = UDim2.new(0, 12, 0, y)
-    row.BackgroundColor3 = CARD
+    row.Size = UDim2.new(1, -24, 0, ROW_H)
+    row.Position = UDim2.new(0, 12, 0, page.y)
+    row.BackgroundColor3 = ROW
     row.BorderSizePixel = 0
     row.Text = ""
     row.AutoButtonColor = false
-    row.Parent = body
-    corner(row, 9)
+    row.Parent = page.frame
+    corner(row, 4)
 
-    local lbl = Instance.new("TextLabel")
-    lbl.BackgroundTransparency = 1
-    lbl.Size = UDim2.new(1, -110, 1, 0)
-    lbl.Position = UDim2.new(0, 14, 0, 0)
-    lbl.Text = labelText
-    lbl.TextColor3 = TEXT
-    lbl.TextSize = 11
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = row
+    local lbl = label(row, labelText, 11, TEXT, Enum.Font.GothamMedium)
+    lbl.Size = UDim2.new(1, -96, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
 
-    row.MouseEnter:Connect(function()
-        tween(row, 0.12, { BackgroundColor3 = CARD_HOVER })
-    end)
-    row.MouseLeave:Connect(function()
-        tween(row, 0.12, { BackgroundColor3 = CARD })
-    end)
+    row.MouseEnter:Connect(function() tween(row, 0.1, { BackgroundColor3 = ROW_HOVER }) end)
+    row.MouseLeave:Connect(function() tween(row, 0.1, { BackgroundColor3 = ROW }) end)
 
-    y = y + 38
+    page.y = page.y + ROW_H + 4
     return row
 end
 
--- Строка со свитчем (вкл/выкл)
-local function addToggle(labelText, key)
-    local row = addRow(labelText)
+-- Чекбокс (квадрат с галочкой-заливкой)
+local function addCheck(page, labelText, key)
+    local row = addRow(page, labelText)
 
-    local track = Instance.new("Frame")
-    track.Size = UDim2.new(0, 40, 0, 22)
-    track.Position = UDim2.new(1, -52, 0.5, -11)
-    track.BackgroundColor3 = TRACK_OFF
-    track.BorderSizePixel = 0
-    track.Parent = row
-    corner(track, 11)
+    local box = Instance.new("Frame")
+    box.Size = UDim2.new(0, 16, 0, 16)
+    box.Position = UDim2.new(1, -28, 0.5, -8)
+    box.BackgroundColor3 = Color3.fromRGB(14, 16, 20)
+    box.BorderSizePixel = 0
+    box.Parent = row
+    corner(box, 3)
+    local boxStroke = stroke(box, Color3.fromRGB(70, 76, 90), 1)
 
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 18, 0, 18)
-    knob.Position = UDim2.new(0, 2, 0.5, -9)
-    knob.BackgroundColor3 = Color3.fromRGB(235, 240, 236)
-    knob.BorderSizePixel = 0
-    knob.ZIndex = 2
-    knob.Parent = track
-    corner(knob, 9)
+    local tick = Instance.new("Frame")
+    tick.Size = UDim2.new(1, -6, 1, -6)
+    tick.Position = UDim2.new(0, 3, 0, 3)
+    tick.BackgroundColor3 = ACCENT
+    tick.BorderSizePixel = 0
+    tick.Visible = false
+    tick.Parent = box
+    corner(tick, 2)
 
     local function refresh()
         local on = config[key] and true or false
-        tween(track, 0.15, { BackgroundColor3 = on and ACCENT_DIM or TRACK_OFF })
-        tween(knob, 0.15, { Position = on and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9) })
+        tick.Visible = on
+        boxStroke.Color = on and ACCENT or Color3.fromRGB(70, 76, 90)
     end
     table.insert(refreshers, refresh)
     refresh()
@@ -350,40 +338,45 @@ local function addToggle(labelText, key)
     return row
 end
 
--- Строка-селектор (значение справа)
-local function addSelector(labelText, getValue, onClick)
-    local row = addRow(labelText)
+-- Селектор: название слева, значение и стрелки ‹ › справа
+local function addSelector(page, labelText, getValue, onStep)
+    local row = addRow(page, labelText)
 
-    local val = Instance.new("TextLabel")
-    val.BackgroundTransparency = 1
-    val.Size = UDim2.new(0, 150, 1, 0)
-    val.Position = UDim2.new(1, -162, 0, 0)
-    val.Text = tostring(getValue())
-    val.TextColor3 = ACCENT
-    val.TextSize = 11
-    val.Font = Enum.Font.GothamBold
-    val.TextXAlignment = Enum.TextXAlignment.Right
-    val.Parent = row
-
-    local arrow = Instance.new("TextLabel")
-    arrow.BackgroundTransparency = 1
-    arrow.Size = UDim2.new(0, 14, 1, 0)
-    arrow.Position = UDim2.new(1, -16, 0, 0)
-    arrow.Text = "›"
-    arrow.TextColor3 = MUTED
-    arrow.TextSize = 16
-    arrow.Font = Enum.Font.GothamBold
-    arrow.Parent = row
+    local val = label(row, tostring(getValue()), 11, ACCENT, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+    val.Size = UDim2.new(0, 112, 1, 0)
+    val.Position = UDim2.new(1, -142, 0, 0)
 
     local function refresh()
         val.Text = tostring(getValue())
     end
-    table.insert(refreshers, refresh)
 
-    row.MouseButton1Click:Connect(function()
-        onClick()
-        refresh()
-    end)
+    local function arrow(text, x, dir)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 18, 0, 22)
+        b.Position = UDim2.new(1, x, 0.5, -11)
+        b.BackgroundColor3 = Color3.fromRGB(38, 42, 52)
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = TEXT
+        b.TextSize = 15
+        b.Font = Enum.Font.GothamBold
+        b.AutoButtonColor = false
+        b.Parent = row
+        corner(b, 3)
+        b.MouseEnter:Connect(function() tween(b, 0.1, { BackgroundColor3 = Color3.fromRGB(52, 57, 70) }) end)
+        b.MouseLeave:Connect(function() tween(b, 0.1, { BackgroundColor3 = Color3.fromRGB(38, 42, 52) }) end)
+        b.MouseButton1Click:Connect(function()
+            onStep(dir)
+            refresh()
+            saveConfig()
+        end)
+        return b
+    end
+    arrow("‹", -166, -1)
+    arrow("›", -12, 1)
+
+    table.insert(refreshers, refresh)
+    refresh()
     return row
 end
 
@@ -394,36 +387,115 @@ local function refreshToggles()
     end
 end
 
-addSection("FARM SETTINGS")
+-- ============ ВКЛАДКА MAIN ============
+local mainPage = addPage("main")
 
-addSelector("Pattern", function() return config.pattern end, function()
+local statusCard = Instance.new("Frame")
+statusCard.Size = UDim2.new(1, -24, 0, 72)
+statusCard.Position = UDim2.new(0, 12, 0, mainPage.y)
+statusCard.BackgroundColor3 = PANEL
+statusCard.BorderSizePixel = 0
+statusCard.Parent = mainPage.frame
+corner(statusCard, 4)
+stroke(statusCard, BORDER, 1)
+
+local dot = Instance.new("Frame")
+dot.Size = UDim2.new(0, 8, 0, 8)
+dot.Position = UDim2.new(0, 12, 0, 12)
+dot.BackgroundColor3 = MUTED
+dot.BorderSizePixel = 0
+dot.Parent = statusCard
+corner(dot, 4)
+
+local statusLabel = label(statusCard, "IDLE", 12, TEXT, Enum.Font.GothamBold)
+statusLabel.Size = UDim2.new(1, -110, 0, 18)
+statusLabel.Position = UDim2.new(0, 26, 0, 7)
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+local bagLabel = label(statusCard, "Bag 0%", 12, ACCENT, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+bagLabel.Size = UDim2.new(0, 84, 0, 18)
+bagLabel.Position = UDim2.new(1, -94, 0, 7)
+
+local barBg = Instance.new("Frame")
+barBg.Size = UDim2.new(1, -24, 0, 8)
+barBg.Position = UDim2.new(0, 12, 0, 30)
+barBg.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
+barBg.BorderSizePixel = 0
+barBg.ClipsDescendants = true
+barBg.Parent = statusCard
+corner(barBg, 4)
+
+local barFill = Instance.new("Frame")
+barFill.Size = UDim2.new(0, 0, 1, 0)
+barFill.BackgroundColor3 = ACCENT
+barFill.BorderSizePixel = 0
+barFill.Parent = barBg
+corner(barFill, 4)
+local BAR_GREEN = Color3.fromRGB(255, 138, 28)
+local BAR_GOLD = Color3.fromRGB(255, 70, 70)
+
+local statsLabel = label(statusCard, "Flowers 0  ·  Tokens 0  ·  Converts 0  ·  Route 0", 9, MUTED, Enum.Font.Gotham)
+statsLabel.Size = UDim2.new(1, -24, 0, 12)
+statsLabel.Position = UDim2.new(0, 12, 0, 43)
+
+local hintLabel = label(statusCard, "Field: searching...", 9, DIM, Enum.Font.Gotham)
+hintLabel.Size = UDim2.new(1, -24, 0, 12)
+hintLabel.Position = UDim2.new(0, 12, 0, 56)
+hintLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+mainPage.y = mainPage.y + 80
+
+local startBtn = Instance.new("TextButton")
+startBtn.Size = UDim2.new(1, -24, 0, 38)
+startBtn.Position = UDim2.new(0, 12, 0, mainPage.y)
+startBtn.BackgroundColor3 = ACCENT
+startBtn.BorderSizePixel = 0
+startBtn.Text = "START FARM"
+startBtn.TextColor3 = Color3.fromRGB(16, 10, 2)
+startBtn.TextSize = 14
+startBtn.Font = Enum.Font.GothamBlack
+startBtn.AutoButtonColor = false
+startBtn.Parent = mainPage.frame
+corner(startBtn, 4)
+
+mainPage.y = mainPage.y + 46
+finishPage(mainPage, 8)
+
+-- ============ ВКЛАДКА FARM ============
+local farmPage = addPage("farm")
+
+addSection(farmPage, "PATTERN")
+addSelector(farmPage, "Walking Pattern", function() return config.pattern end, function(dir)
     local idx = 1
     for i, p in ipairs(PATTERNS) do if p == config.pattern then idx = i end end
-    config.pattern = PATTERNS[idx % #PATTERNS + 1]
+    idx = (idx - 1 + dir) % #PATTERNS + 1
+    config.pattern = PATTERNS[idx]
     buildPattern()
-    saveConfig()
 end)
-
-addToggle("Auto Sprinkler (slot 3)", "sprinkler")
-addToggle("Auto Convert at Hive", "convert")
-
-addSelector("Convert at", function() return tostring(config.convertAt) .. "%" end, function()
+addSelector(farmPage, "Convert At", function() return tostring(config.convertAt) .. "%" end, function(dir)
     local idx = 1
     for i, v in ipairs(CONVERT_VALUES) do if v == config.convertAt then idx = i end end
-    config.convertAt = CONVERT_VALUES[idx % #CONVERT_VALUES + 1]
-    saveConfig()
+    idx = (idx - 1 + dir) % #CONVERT_VALUES + 1
+    config.convertAt = CONVERT_VALUES[idx]
 end)
 
-addToggle("Collect Tokens (Inferno first)", "tokens")
-addToggle("Collect Fires / Inferno", "fires")
-addToggle("Face Field Center", "faceCenter")
-addToggle("Travel via Route", "routeTravel")
+addSection(farmPage, "OPTIONS")
+addCheck(farmPage, "Auto Sprinkler (slot 3)", "sprinkler")
+addCheck(farmPage, "Auto Convert at Hive", "convert")
+addCheck(farmPage, "Collect Tokens (Inferno first)", "tokens")
+addCheck(farmPage, "Collect Fires / Inferno", "fires")
+addCheck(farmPage, "Face Field Center", "faceCenter")
+addCheck(farmPage, "Travel via Route", "routeTravel")
 
--- ---------- Кнопки действий (2 в ряд) ----------
-local function addAction(text, xOffset, color, hoverColor, callback)
+finishPage(farmPage, 8)
+
+-- ============ ВКЛАДКА CONFIG ============
+local configPage = addPage("config")
+
+local function addAction(page, text, xOffset, w, color, hoverColor, callback)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0.5, -18, 0, 34)
-    b.Position = UDim2.new(0, 12 + xOffset, 0, y)
+    b.Size = UDim2.new(0, w, 0, 32)
+    b.Position = UDim2.new(0, 12 + xOffset, 0, page.y)
     b.BackgroundColor3 = color
     b.BorderSizePixel = 0
     b.Text = text
@@ -431,10 +503,11 @@ local function addAction(text, xOffset, color, hoverColor, callback)
     b.TextSize = 11
     b.Font = Enum.Font.GothamBold
     b.AutoButtonColor = false
-    b.Parent = body
-    corner(b, 9)
-    b.MouseEnter:Connect(function() tween(b, 0.12, { BackgroundColor3 = hoverColor }) end)
-    b.MouseLeave:Connect(function() tween(b, 0.12, { BackgroundColor3 = color }) end)
+    b.Parent = page.frame
+    corner(b, 4)
+    stroke(b, BORDER, 1)
+    b.MouseEnter:Connect(function() tween(b, 0.1, { BackgroundColor3 = hoverColor }) end)
+    b.MouseLeave:Connect(function() tween(b, 0.1, { BackgroundColor3 = color }) end)
     b.MouseButton1Click:Connect(function()
         local ok, err = pcall(callback)
         if not ok then warn("[UI] button error: " .. tostring(err)) end
@@ -443,68 +516,70 @@ local function addAction(text, xOffset, color, hoverColor, callback)
 end
 
 local ACTION_W = (WIDTH - 24 - 8) / 2
-local reloadBtn = addAction("Reload Field + Route", 0, CARD2, CARD_HOVER, function()
+addAction(configPage, "RELOAD FIELD + ROUTE", 0, ACTION_W, ROW, ROW_HOVER, function()
     refreshField()
     loadRoute()
     hivePos = getHivePos()
     print("[UI] Field and route reloaded")
 end)
-reloadBtn.Size = UDim2.new(0, ACTION_W, 0, 34)
-local saveBtn = addAction("Save Config", ACTION_W + 8, CARD2, CARD_HOVER, function()
+addAction(configPage, "SAVE CONFIG", ACTION_W + 8, ACTION_W, ROW, ROW_HOVER, function()
     saveConfig()
 end)
-saveBtn.Size = UDim2.new(0, ACTION_W, 0, 34)
+configPage.y = configPage.y + 40
 
-y = y + 44
-
--- ---------- Подсказка ----------
-local help = Instance.new("TextLabel")
-help.BackgroundTransparency = 1
-help.Size = UDim2.new(1, -24, 0, 58)
-help.Position = UDim2.new(0, 14, 0, y)
-help.Text = "Walks with Humanoid:MoveTo. No jumps in field, no double jumps.\nConvert: VIM click → button handlers → key E. F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
-help.TextColor3 = Color3.fromRGB(96, 112, 104)
-help.TextSize = 8
-help.Font = Enum.Font.Gotham
+addSection(configPage, "INFO")
+local help = label(configPage.frame,
+    "Legit walk: Humanoid:MoveTo only. No jumps in field, no double jumps, no teleport.\n" ..
+    "Convert: VIM click → button handlers → key E.\n" ..
+    "F9 logs: [FARM] [ROUTE] [FIELD] [CFG].",
+    9, MUTED, Enum.Font.Gotham)
+help.Size = UDim2.new(1, -28, 0, 56)
+help.Position = UDim2.new(0, 14, 0, configPage.y)
 help.TextWrapped = true
-help.TextXAlignment = Enum.TextXAlignment.Left
 help.TextYAlignment = Enum.TextYAlignment.Top
-help.Parent = body
+configPage.y = configPage.y + 60
 
-y = y + 66
+finishPage(configPage, 8)
 
-body.Size = UDim2.new(1, 0, 0, y)
-main.Size = UDim2.new(0, WIDTH, 0, HEADER_H + y)
+-- Кнопки вкладок создаём после страниц, чтобы они были поверх
+for i, id in ipairs(TAB_ORDER) do
+    addTabButton(id, i)
+end
+showTab("main")
 
--- ---------- Сворачивание ----------
-local collapsed = false
+-- ============ СВОРАЧИВАНИЕ ============
 collapseBtn.MouseButton1Click:Connect(function()
     collapsed = not collapsed
-    body.Visible = not collapsed
+    tabBar.Visible = not collapsed
+    for _, page in pairs(TABS) do
+        page.frame.Visible = (not collapsed) and (page.id == activeTab)
+    end
     collapseBtn.Text = collapsed and "+" or "–"
-    main.Size = UDim2.new(0, WIDTH, 0, collapsed and HEADER_H or (HEADER_H + y))
+    applySize()
 end)
 
 -- ============ ЛОГИКА ============
 local function setStartVisual(isRunning)
     if isRunning then
         startBtn.Text = "STOP FARM"
-        startGrad.Color = ColorSequence.new(Color3.fromRGB(255, 120, 110), Color3.fromRGB(205, 50, 50))
+        startBtn.BackgroundColor3 = DANGER
         startBtn.TextColor3 = Color3.fromRGB(255, 240, 240)
         dot.BackgroundColor3 = ACCENT
     else
         startBtn.Text = "START FARM"
-        startGrad.Color = ColorSequence.new(Color3.fromRGB(60, 245, 125), Color3.fromRGB(24, 190, 88))
-        startBtn.TextColor3 = Color3.fromRGB(8, 24, 14)
+        startBtn.BackgroundColor3 = ACCENT
+        startBtn.TextColor3 = Color3.fromRGB(16, 10, 2)
         dot.BackgroundColor3 = MUTED
     end
 end
 
 startBtn.MouseEnter:Connect(function()
-    tween(startBtn, 0.12, { BackgroundColor3 = Color3.fromRGB(225, 225, 225) })
+    local c = running and DANGER or ACCENT
+    tween(startBtn, 0.1, { BackgroundColor3 = Color3.fromRGB(
+        math.min(255, c.R * 255 + 22), math.min(255, c.G * 255 + 22), math.min(255, c.B * 255 + 22)) })
 end)
 startBtn.MouseLeave:Connect(function()
-    tween(startBtn, 0.12, { BackgroundColor3 = Color3.fromRGB(255, 255, 255) })
+    tween(startBtn, 0.1, { BackgroundColor3 = running and DANGER or ACCENT })
 end)
 
 startBtn.MouseButton1Click:Connect(function()
@@ -551,7 +626,7 @@ local lastStateText, lastStats, lastHint = "", "", ""
 task.spawn(function()
     while gui.Parent do
         task.wait(0.15)
-        local ok = pcall(function()
+        pcall(function()
             local bag = getBag()
             local pct = math.floor(bag * 100 + 0.5)
             local st = string.upper(tostring(state))
@@ -559,12 +634,13 @@ task.spawn(function()
                 lastStateText = st
                 statusLabel.Text = st
             end
-            bagLabel.Text = "Bag " .. pct .. "%"
+            local bagText = "Bag " .. pct .. "%"
+            if bagLabel.Text ~= bagText then bagLabel.Text = bagText end
             tween(barFill, 0.2, { Size = UDim2.new(math.clamp(bag, 0, 1), 0, 1, 0) })
             local full = bag >= (config.convertAt / 100 - 0.01)
             if full ~= wasFull then
                 wasFull = full
-                barGrad.Color = full and BAR_GOLD or BAR_GREEN
+                barFill.BackgroundColor3 = full and BAR_GOLD or BAR_GREEN
             end
             local stats = string.format("Flowers %d  ·  Tokens %d  ·  Converts %d  ·  Route %d",
                 #flowers, tokenCollected, convertCount, #routePoints)
@@ -583,9 +659,6 @@ task.spawn(function()
                 hintLabel.Text = hint
             end
         end)
-        if not ok then
-            -- тихо: не спамим в консоль каждый кадр
-        end
     end
 end)
 
