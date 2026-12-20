@@ -348,6 +348,7 @@ end
 local function followRoute(from, to, step, label)
     local i = from
     local guard = 0
+    local failStreak = 0
     while guard < 400 do
         guard = guard + 1
         if not running then return false end
@@ -373,7 +374,9 @@ local function followRoute(from, to, step, label)
                     local ok = jumpGroup(tk, ld, topY)
                     if ok then
                         i = last + step
+                        failStreak = 0
                     else
+                        failStreak = failStreak + 1
                         warn(string.format("[ROUTE] %s jump %d-%d failed", label, i, last))
                         -- запасной вариант: по точкам, как раньше
                         local k = i
@@ -425,16 +428,36 @@ local function followRoute(from, to, step, label)
                     ok = walkTo(target, POINT_ARRIVE_RADIUS + 2.5, ROUTE_TIME_FACTOR, nil, false)
                 end
                 if not ok and running then
+                    -- Не дошли (уступ/угол у улья): прыгаем в точку, прижимаясь к ней
+                    local r = getRoot()
+                    if r then
+                        local topY = p.y
+                        local nxt = routePoints[i + step]
+                        if nxt and not nxt.jump and nxt.y > topY then topY = nxt.y end
+                        local tk = { x = r.Position.X, y = r.Position.Y, z = r.Position.Z }
+                        ok = jumpGroup(tk, p, topY)
+                    end
+                end
+                if not ok and running then
                     -- застряли на точке: один раз пробуем обход A*
                     ok = navTo(target, POINT_ARRIVE_RADIUS + 1.5, ROUTE_TIME_FACTOR, nil, false)
                 end
-                if not ok and running then
-                    warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
+                if ok then
+                    failStreak = 0
+                else
+                    failStreak = failStreak + 1
+                    if running then
+                        warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
+                    end
                 end
                 i = i + step
             end
         else
             i = i + step
+        end
+        if failStreak >= 3 then
+            warn(string.format("[ROUTE] %s aborted near point %d/%d (3 fails)", label, i, to))
+            return false
         end
     end
     return true
