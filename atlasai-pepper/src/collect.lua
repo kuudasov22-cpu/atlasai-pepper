@@ -202,7 +202,7 @@ local function fireButtonSignals(btn)
                 local ok2, conns = pcall(getconnections, ev)
                 if ok2 and type(conns) == "table" then
                     for _, c in ipairs(conns) do
-                        local fn = c and (c.Function or c.function)
+                        local fn = c and c.Function
                         if type(fn) == "function" then
                             pcall(fn)
                             fired = true
