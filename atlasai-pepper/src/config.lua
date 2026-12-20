@@ -7,7 +7,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.10.1"
+local VERSION = "2.10.3"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -41,7 +41,7 @@ local WALK_TIME_FACTOR = 3
 local JUMP_COOLDOWN = 1.6          -- пауза между прыжками (без двойных прыжков), сек
 local CLIMB_TAKEOFF_RADIUS = 1.4   -- точка разбега прыжка: идём точно в неё
 local CLIMB_ARRIVE_RADIUS = 3.0    -- точка приземления на верху
-local CLIMB_RUNUP_TIME = 0.25      -- разбег перед прыжком, сек
+local CLIMB_RUNUP_TIME = 0.20      -- разбег перед прыжком, сек
 local CLIMB_MAX_SPAN = 28          -- макс. длина одного прыжка по земле, стадов
 local CLIMB_MAX_RISE = 18          -- макс. подъём одного прыжка, стадов
 local CONVERT_WAIT = 90            -- сколько ждать конвертацию мёда, сек

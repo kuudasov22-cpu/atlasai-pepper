@@ -16,13 +16,24 @@ local function resetStepper(st)
 end
 
 -- Один прыжок: только с земли и не чаще JUMP_COOLDOWN (без двойных прыжков).
+-- Способы по очереди, пока персонаж не оторвался от земли:
+-- 1) hum.Jump, 2) ChangeState(Jumping), 3) клавиша Space через VirtualInputManager.
 local function routeJump(hum)
     if not hum then return false end
     if isAirborne(hum) then return false end
     if tick() - lastJump < JUMP_COOLDOWN then return false end
     lastJump = tick()
     pcall(function() hum.Jump = true end)
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    task.wait(0.06)
+    local h = getHum()
+    if not running or not h or isAirborne(h) then return true end
+    pcall(function() h:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    task.wait(0.06)
+    h = getHum()
+    if not running or not h or isAirborne(h) then return true end
+    vimKey(Enum.KeyCode.Space, true)
+    task.wait(0.06)
+    vimKey(Enum.KeyCode.Space, false)
     return true
 end
 
@@ -255,12 +266,17 @@ local function jumpGroup(tk, ld, topY)
     local rise = math.max(needY - tky, 0)
     local maxJumps = math.clamp(math.ceil(rise / 11) + 1, 1, 3)
     local attempts = 0
-    local drift = false -- после неудачной попытки прыгаем с места, не возвращаясь в разбег
+    local drift = false -- после неудачной попытки прыгаем от стены, не возвращаясь в разбег
     local phase = "toTakeoff" -- toTakeoff | air | onTop
     local runStart = nil
+    local pressPos = nil
+    local pressT = 0
     local airStart = 0
+    local airOK = false
     local t0 = tick()
-    local maxTime = 3 + maxJumps * (JUMP_COOLDOWN + 1.5) + 4
+    local maxTime = 3 + maxJumps * (JUMP_COOLDOWN + 1.5) + 6
+    print(string.format("[ROUTE] climb jump %.1f,%.1f,%.1f -> %.1f,%.1f,%.1f (need Y %.1f, max %d)",
+        tkx, tky, tkz, ldx, ldy, ldz, needY, maxJumps))
 
     while running and tick() - t0 < maxTime do
         local root = getRoot()
@@ -272,23 +288,28 @@ local function jumpGroup(tk, ld, topY)
 
         if phase == "air" then
             if isAirborne(hum) then
+                airOK = true
                 -- в полёте: прижимаемся к точке приземления (в угол)
                 pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
-            elseif tick() - airStart < 0.6 then
+            elseif tick() - airStart < 0.5 then
                 -- прыжок только начался: ждём отрыва и жмём к приземлению
                 pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
             elseif pos.Y >= needY then
                 phase = "onTop"
             else
                 -- приземлились, но не на верху: ещё прыжок
-                if attempts >= maxJumps then return false end
+                print(string.format("[ROUTE] jump #%d landed at Y %.1f (need %.1f), air=%s",
+                    attempts, pos.Y, needY, tostring(airOK)))
+                if attempts >= maxJumps then break end
                 drift = true
                 phase = "toTakeoff"
                 runStart = nil
+                pressPos = nil
             end
         elseif phase == "onTop" then
             if flatLand <= CLIMB_ARRIVE_RADIUS then
                 pcall(function() hum:MoveTo(pos) end)
+                print(string.format("[ROUTE] climb jump ok, Y %.1f (need %.1f)", pos.Y, needY))
                 return true
             end
             pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
@@ -296,30 +317,49 @@ local function jumpGroup(tk, ld, topY)
             if not drift and flatTake > CLIMB_TAKEOFF_RADIUS then
                 -- идём точно в точку разбега (без шага вбок)
                 runStart = nil
+                pressPos = nil
                 pcall(function() hum:MoveTo(Vector3.new(tkx, pos.Y, tkz)) end)
             elseif isAirborne(hum) then
                 pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
             elseif tick() - lastJump < JUMP_COOLDOWN then
                 -- пауза между прыжками
                 runStart = nil
+                pressPos = nil
                 pcall(function()
                     if drift then hum:MoveTo(pos)
                     else hum:MoveTo(Vector3.new(tkx, pos.Y, tkz)) end
                 end)
             else
-                -- разбег в сторону приземления и прыжок с земли
-                if not runStart then runStart = tick() end
+                -- разбег в сторону приземления (в угол/в стену)
                 pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
-                if tick() - runStart >= CLIMB_RUNUP_TIME and routeJump(hum) then
-                    attempts = attempts + 1
-                    phase = "air"
-                    airStart = tick()
-                    runStart = nil
+                if not runStart then
+                    runStart = tick()
+                    pressPos = pos
+                    pressT = tick()
+                end
+                local moved = Vector3.new(pos.X - pressPos.X, 0, pos.Z - pressPos.Z).Magnitude
+                if moved >= 1.0 then pressPos = pos; pressT = tick() end
+                local pressed = tick() - pressT >= 0.25 -- упёрлись в стену/угол
+                if tick() - runStart >= CLIMB_RUNUP_TIME or pressed then
+                    if routeJump(hum) then
+                        attempts = attempts + 1
+                        airOK = false
+                        phase = "air"
+                        airStart = tick()
+                        runStart = nil
+                        pressPos = nil
+                        print(string.format("[ROUTE] jump #%d from %.1f,%.1f,%.1f, land dist %.1f, pressed=%s",
+                            attempts, pos.X, pos.Y, pos.Z, flatLand, tostring(pressed)))
+                    end
                 end
             end
         end
         task.wait()
     end
+    local r = getRoot()
+    warn(string.format("[ROUTE] climb jump FAILED: Y %.1f (need %.1f), attempts %d/%d, pos %.1f,%.1f,%.1f",
+        r and r.Position.Y or -1, needY, attempts, maxJumps,
+        r and r.Position.X or 0, r and r.Position.Y or 0, r and r.Position.Z or 0))
     return false
 end
 
