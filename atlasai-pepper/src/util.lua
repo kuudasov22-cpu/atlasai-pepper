@@ -46,6 +46,11 @@ local function getHivePos()
             end
         end
     end
+    -- резерв: первая точка маршрута — это сторона улья
+    if #routePoints > 0 then
+        local p1 = routePoints[1]
+        return Vector3.new(p1.x, p1.y, p1.z)
+    end
     return nil
 end
 

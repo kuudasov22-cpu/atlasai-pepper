@@ -7,7 +7,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.3.0"
+local VERSION = "2.4.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"

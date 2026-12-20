@@ -81,7 +81,7 @@ local function farmStep()
     end
 
     if not onField then
-        travelToField()
+        if not travelToField() then task.wait(0.3) end
         return
     end
 
