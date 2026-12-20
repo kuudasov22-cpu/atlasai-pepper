@@ -11,6 +11,7 @@ local ACCENT_DIM = Color3.fromRGB(22, 105, 52)
 local BG = Color3.fromRGB(11, 13, 17)
 local CARD = Color3.fromRGB(20, 24, 30)
 local CARD_HOVER = Color3.fromRGB(28, 34, 42)
+local CARD2 = Color3.fromRGB(30, 42, 36)
 local TEXT = Color3.fromRGB(236, 245, 239)
 local MUTED = Color3.fromRGB(128, 143, 134)
 local DANGER = Color3.fromRGB(235, 72, 72)
@@ -49,6 +50,7 @@ if oldGui then oldGui:Destroy() end
 local gui = Instance.new("ScreenGui")
 gui.Name = "AtlasAIPepper"
 gui.ResetOnSpawn = false
+gui.DisplayOrder = 10
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = pg
 
@@ -57,8 +59,6 @@ main.Size = UDim2.new(0, WIDTH, 0, HEADER_H)
 main.Position = UDim2.new(0, 20, 0, 36)
 main.BackgroundColor3 = BG
 main.BorderSizePixel = 0
-main.Active = true
-main.Draggable = true
 main.Parent = gui
 corner(main, 14)
 stroke(main, Color3.fromRGB(40, 120, 66), 1)
@@ -118,6 +118,34 @@ collapseBtn.Font = Enum.Font.GothamBold
 collapseBtn.AutoButtonColor = false
 collapseBtn.Parent = header
 corner(collapseBtn, 7)
+
+-- Перетаскивание окна за заголовок (Draggable устарел и не используется)
+local UserInputService = game:GetService("UserInputService")
+local dragging = false
+local dragStartPos = nil
+local dragStartMain = nil
+header.Active = true
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStartPos = input.Position
+        dragStartMain = main.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if not dragging then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local delta = input.Position - dragStartPos
+        main.Position = UDim2.new(
+            dragStartMain.X.Scale, dragStartMain.X.Offset + delta.X,
+            dragStartMain.Y.Scale, dragStartMain.Y.Offset + delta.Y)
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
 
 -- ============ ТЕЛО ============
 local body = Instance.new("Frame")
