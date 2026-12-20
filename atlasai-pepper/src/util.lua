@@ -63,12 +63,6 @@ local function isAirborne(hum)
     return hum ~= nil and hum.FloorMaterial == Enum.Material.Air
 end
 
-local function doJump(hum)
-    if not hum then return end
-    pcall(function() hum.Jump = true end)
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
-end
-
 local function stopMove()
     local hum = getHum()
     local root = getRoot()
@@ -88,15 +82,15 @@ end
 
 local function isBlacklisted(pos)
     for _, entry in ipairs(blacklist) do
-        if (entry.position - pos).Magnitude < BLACKLIST_RADIUS then
+        if (entry.position - pos).Magnitude < (entry.radius or BLACKLIST_RADIUS) then
             return true
         end
     end
     return false
 end
 
-local function addToBlacklist(pos)
-    table.insert(blacklist, { position = pos, time = tick() })
+local function addToBlacklist(pos, radius)
+    table.insert(blacklist, { position = pos, time = tick(), radius = radius })
 end
 
 local function getTokenPriority(name)

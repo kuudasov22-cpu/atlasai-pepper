@@ -15,7 +15,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.2.0"
+local VERSION = "2.3.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -23,9 +23,11 @@ local ROUTE_FILE = "pepper_route.txt"
 -- Радиусы и пороги
 local FIELD_RADIUS = 55            -- радиус "на поле" от центра
 local CLICK_INTERVAL = 0.12
-local TOKEN_RADIUS = 70
-local BLACKLIST_DURATION = 8
+local TOKEN_RADIUS = 80
+local BLACKLIST_DURATION = 12
 local BLACKLIST_RADIUS = 5
+local BLACKLIST_FLOWER_RADIUS = 8   -- ячейка цветов, чтобы не дёргаться на одном месте
+local FLOWER_CELL_SIZE = 9         -- размер ячейки поля для Adaptive
 local INFERNO_RADIUS = 35
 local FIELD_SCAN_RADIUS = 90
 local ROOT_HEIGHT = 3.0
@@ -42,10 +44,11 @@ local STUCK_CHECK_FRAMES = 12
 local STUCK_MIN_MOVE = 0.8
 local SIDESTEP_LENGTH = 4.5
 local SIDESTEP_FRAMES = 22
-local ROUTE_TIME_FACTOR = 4
+local ROUTE_TIME_FACTOR = 2.5
 local WALK_TIME_FACTOR = 3
+local JUMP_COOLDOWN = 1.6          -- пауза между прыжками (без двойных прыжков), сек
 local CONVERT_WAIT = 12            -- сколько ждать конвертацию мёда, сек
-local CONVERT_RETRY_DELAY = 25     -- если конверт не сработал — не бегать туда-сюда, сек
+local CONVERT_RETRY_DELAY = 15     -- если конверт не сработал — не бегать туда-сюда, сек
 local FLAME_RADIUS = 35
 
 local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise", "Center" }
@@ -98,6 +101,7 @@ local convertCount = 0
 local convertBlockUntil = 0
 local cachedFlame = nil
 local lastFlameScan = 0
+local lastJump = 0
 
 
 -- ==================== src/util.lua ====================
@@ -166,12 +170,6 @@ local function isAirborne(hum)
     return hum ~= nil and hum.FloorMaterial == Enum.Material.Air
 end
 
-local function doJump(hum)
-    if not hum then return end
-    pcall(function() hum.Jump = true end)
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
-end
-
 local function stopMove()
     local hum = getHum()
     local root = getRoot()
@@ -191,15 +189,15 @@ end
 
 local function isBlacklisted(pos)
     for _, entry in ipairs(blacklist) do
-        if (entry.position - pos).Magnitude < BLACKLIST_RADIUS then
+        if (entry.position - pos).Magnitude < (entry.radius or BLACKLIST_RADIUS) then
             return true
         end
     end
     return false
 end
 
-local function addToBlacklist(pos)
-    table.insert(blacklist, { position = pos, time = tick() })
+local function addToBlacklist(pos, radius)
+    table.insert(blacklist, { position = pos, time = tick(), radius = radius })
 end
 
 local function getTokenPriority(name)
@@ -368,7 +366,9 @@ local function refreshField()
     return fieldCenter ~= nil
 end
 
--- Adaptive: ближайший цветок по данным игры (не по экрану)
+-- Adaptive (ИИ выбора цели): цветы группируются в ячейки поля.
+-- Оценка ячейки: близость + число цветов в ней + бонус за неисследованность − штраф за край поля.
+-- Так персонаж реально ходит по полю, а не топчется на одном цветке.
 local function pickFlower()
     local root = getRoot()
     if not root then return nil end
@@ -379,20 +379,35 @@ local function pickFlower()
     if #flowers == 0 then return nil end
     cleanBlacklist()
     local pos = root.Position
-    local best, bestScore = nil, -math.huge
+    local cells = {}
     for _, f in ipairs(flowers) do
         if f.Parent then
             local fp = f.Position
-            if not isBlacklisted(fp) then
-                local d = (fp - pos).Magnitude
-                local df = fieldCenter and (fp - fieldCenter).Magnitude or 999
-                if df <= FIELD_RADIUS + 25 then
-                    local score = -d - df * 0.1
-                    if score > bestScore then
-                        bestScore = score
-                        best = f
-                    end
+            local df = fieldCenter and (fp - fieldCenter).Magnitude or 999
+            if df <= FIELD_RADIUS + 25 then
+                local key = math.floor(fp.X / FLOWER_CELL_SIZE) .. ":" .. math.floor(fp.Z / FLOWER_CELL_SIZE)
+                local c = cells[key]
+                if not c then
+                    c = { x = 0, y = 0, z = 0, n = 0 }
+                    cells[key] = c
                 end
+                c.x = c.x + fp.X
+                c.y = c.y + fp.Y
+                c.z = c.z + fp.Z
+                c.n = c.n + 1
+            end
+        end
+    end
+    local best, bestScore = nil, -math.huge
+    for _, c in pairs(cells) do
+        local cp = Vector3.new(c.x / c.n, c.y / c.n, c.z / c.n)
+        if not isBlacklisted(cp) then
+            local d = (cp - pos).Magnitude
+            local df = fieldCenter and (cp - fieldCenter).Magnitude or 0
+            local score = -d - df * 0.05 + math.min(c.n, 12) * 0.4 + math.random() * 2.5
+            if score > bestScore then
+                bestScore = score
+                best = { Position = cp, Name = "Flowers", flowers = c.n }
             end
         end
     end
@@ -403,8 +418,8 @@ end
 -- ==================== src/move.lua ====================
 --[[ src/move.lua
  Ходьба по земле: Humanoid:MoveTo каждый кадр, направление к цели,
- проверка по расстоянию, шаг вбок при застревании, прыжок на уступе.
- Плюс проход по маршруту pepper_route.txt (координаты + флаги прыжка).
+ шаг вбок при застревании. Прыжок — только на точке маршрута с флагом jump,
+ один раз, с земли и с паузой JUMP_COOLDOWN (без двойных прыжков).
 ]]
 
 local function newStepper()
@@ -443,6 +458,7 @@ local function moveStep(st, target, arriveRadius, use3D)
             st.sidestepPos = nil
             st.checkPos = pos
             st.frames = 0
+            st.arrivedCount = (st.arrivedCount or 0) + 1
         else
             pcall(function() hum:MoveTo(st.sidestepPos) end)
             return "moving"
@@ -461,7 +477,9 @@ local function moveStep(st, target, arriveRadius, use3D)
             local dir = flatDelta.Unit
             local perp = Vector3.new(-dir.Z, 0, dir.X) * st.side
             st.side = -st.side
-            st.sidestepPos = Vector3.new(pos.X, pos.Y, pos.Z) + perp * SIDESTEP_LENGTH + dir * 1.5
+            -- чем больше попыток обхода, тем шире шаг вбок
+            local extra = math.min((st.arrivedCount or 0) + 1, 3)
+            st.sidestepPos = Vector3.new(pos.X, pos.Y, pos.Z) + perp * (SIDESTEP_LENGTH * extra * 0.7) + dir * 1.5
             st.sidestepFrames = 0
             pcall(function() hum:MoveTo(st.sidestepPos) end)
             return "stuck", st.sidestepPos
@@ -472,7 +490,7 @@ local function moveStep(st, target, arriveRadius, use3D)
 end
 
 -- Ходьба до точки. Лимит кадров = из дистанции и WalkSpeed, не из таймера.
--- onFrame(root) вызывается каждый кадр (клики/поворот). Стоп по running=false.
+-- onFrame(root) вызывается каждый кадр (клики). Стоп по running=false.
 local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local hum = getHum()
     local root = getRoot()
@@ -482,7 +500,6 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local maxFrames = math.ceil(((dist / speed) * (factor or WALK_TIME_FACTOR) + 0.75) * 60)
     local st = newStepper()
     local frames = 0
-    -- В поле не прыгаем вообще: только шаг вбок и обход преграды.
     while frames < maxFrames and running do
         local res = moveStep(st, target, arriveRadius or FARM_ARRIVE_RADIUS, use3D)
         if res == "arrived" then return true end
@@ -530,8 +547,20 @@ local function nearestRouteIndex(pos)
     return best, bestD
 end
 
--- Проход по точкам маршрута от from до to с шагом step (+1 / -1)
+-- Один прыжок: только с земли и не чаще JUMP_COOLDOWN.
+local function routeJump(hum)
+    if not hum then return false end
+    if isAirborne(hum) then return false end
+    if tick() - lastJump < JUMP_COOLDOWN then return false end
+    lastJump = tick()
+    pcall(function() hum.Jump = true end)
+    return true
+end
+
+-- Проход по точкам маршрута от from до to с шагом step (+1 / -1).
+-- Возвращает true, если маршрут пройден, false — если застряли (тогда идём напрямую).
 local function followRoute(from, to, step, label)
+    local fails = 0
     for i = from, to, step do
         if not running then return false end
         local p = routePoints[i]
@@ -544,49 +573,53 @@ local function followRoute(from, to, step, label)
             if not hum or not root then return false end
             local speed = math.max(hum.WalkSpeed or 16, 8)
             local dist = (target - root.Position).Magnitude
-            local maxFrames = math.ceil(((dist / speed) * ROUTE_TIME_FACTOR + 1.5) * 60)
+            local maxFrames = math.ceil(((dist / speed) * ROUTE_TIME_FACTOR + 0.5) * 60)
             local frames = 0
-            local jumpTries = 0
+            local stuckEvents = 0
 
-            -- Прыжок ДО движения к точке с флагом jump
+            -- Прыжок на точке с флагом jump: один раз, без повторов и без Space.
             if p.jump then
-                doJump(hum)
-                jumpTries = 1
+                routeJump(hum)
                 local airFrames = 0
-                while airFrames < 8 and running do
+                while airFrames < 6 and running do
                     task.wait()
                     hum = getHum()
                     if not hum or isAirborne(hum) then break end
                     airFrames = airFrames + 1
                 end
-                if hum and not isAirborne(hum) then
-                    vimKey(Enum.KeyCode.Space, true)
-                    task.wait()
-                    vimKey(Enum.KeyCode.Space, false)
-                end
             end
 
+            local arrived = false
             while frames < maxFrames and running do
                 hum = getHum()
                 if not hum then break end
                 local res = moveStep(st, target, radius, false)
-                if res == "arrived" or res == "nochar" then break end
-                if res == "stuck" and not isAirborne(hum) and jumpTries < 3 then
-                    jumpTries = jumpTries + 1
-                    doJump(hum)
+                if res == "arrived" then arrived = true; break end
+                if res == "nochar" then return false end
+                if res == "stuck" then
+                    stuckEvents = stuckEvents + 1
+                    if stuckEvents >= 4 then break end -- не бьёмся в стену, идём дальше
                 end
                 frames = frames + 1
                 task.wait()
             end
-            if frames >= maxFrames and running then
-                warn(string.format("[ROUTE] %s point %d/%d timeout, next point", label, i, to))
+            if not arrived and running then
+                warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
+                fails = fails + 1
+                if fails >= 3 then
+                    warn(string.format("[ROUTE] %s: 3 points failed — walking direct", label))
+                    return false
+                end
+            else
+                fails = 0
             end
         end
     end
     return true
 end
 
--- Поворот персонажа лицом к центру поля (только поворот, без движения)
+-- Поворот персонажа лицом к центру поля.
+-- Вызывать только когда персонаж стоит (в dwell), не во время ходьбы.
 local function faceFieldCenter()
     if not config.faceCenter then return end
     local root = getRoot()
@@ -617,9 +650,16 @@ local function travelToField()
         end
     end
 
-    if fieldCenter then
+    root = getRoot()
+    if root and (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS then return true end
+
+    -- Прямой заход в поле (с повтором при застревании)
+    for _ = 1, 2 do
+        if not running then break end
         state = "to field"
-        walkTo(groundPoint(fieldCenter), FIELD_RADIUS * 0.6, ROUTE_TIME_FACTOR, nil, false)
+        if walkTo(groundPoint(fieldCenter), FIELD_RADIUS * 0.6, ROUTE_TIME_FACTOR + 1, nil, false) then break end
+        root = getRoot()
+        if root and (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS then break end
     end
     root = getRoot()
     return root and fieldCenter and (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS
@@ -628,7 +668,7 @@ end
 local function travelToHive()
     local root = getRoot()
     if not root or not hivePos then return false end
-    if (root.Position - hivePos).Magnitude <= 12 then return true end
+    if (root.Position - hivePos).Magnitude <= 14 then return true end
 
     if config.routeTravel and #routePoints > 0 then
         local idx, d = nearestRouteIndex(root.Position)
@@ -647,16 +687,21 @@ local function travelToHive()
     end
 
     state = "to hive"
-    walkTo(groundPoint(hivePos), 8, ROUTE_TIME_FACTOR, nil, false)
+    for _ = 1, 2 do
+        if not running then break end
+        if walkTo(groundPoint(hivePos), 8, ROUTE_TIME_FACTOR + 1, nil, false) then break end
+        root = getRoot()
+        if root and (root.Position - hivePos).Magnitude <= 15 then break end
+    end
     root = getRoot()
-    return root and (root.Position - hivePos).Magnitude <= 15
+    return root and (root.Position - hivePos).Magnitude <= 18
 end
 
 
 -- ==================== src/collect.lua ====================
 --[[ src/collect.lua
  Клики инструментом, токены (Inferno в приоритете), огонь/Inferno,
- спринклеры (слот 3, 3 штуки), конверт у улья через ProximityPrompt.
+ спринклеры (слот 3, 3 штуки), конверт у улья (кнопка Make Honey).
 ]]
 
 local function doClick()
@@ -684,13 +729,23 @@ local function doClick()
     end)
 end
 
--- Каждый кадр фарма: лицом к центру поля + удар инструментом
+-- Каждый кадр движения/фарма: только удар инструментом.
+-- Поворот через CFrame делается отдельно (faceFieldCenter), когда персонаж стоит:
+-- если менять CFrame каждый кадр при ходьбе, персонаж дёргается на месте.
 local function farmFrame()
-    faceFieldCenter()
     doClick()
 end
 
 -- ============ ТОКЕНЫ ============
+local function tokenPart(obj)
+    if obj:IsA("BasePart") then return obj end
+    if obj:IsA("Model") then
+        if obj.PrimaryPart then return obj.PrimaryPart end
+        return obj:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
+
 local function findBestToken()
     if tick() - lastTokenScan < 0.3 then return cachedToken end
     lastTokenScan = tick()
@@ -704,17 +759,19 @@ local function findBestToken()
 
     local best, bestScore = nil, -1
     for _, obj in ipairs(collectibles:GetChildren()) do
-        if obj:IsA("BasePart") then
-            local dist = (obj.Position - rootPos).Magnitude
-            local distToField = fieldCenter and (obj.Position - fieldCenter).Magnitude or 999
+        local part = tokenPart(obj)
+        if part then
+            local tp = part.Position
+            local dist = (tp - rootPos).Magnitude
+            local distToField = fieldCenter and (tp - fieldCenter).Magnitude or 999
             if dist <= TOKEN_RADIUS and distToField <= FIELD_SCAN_RADIUS then
-                if not isBlacklisted(obj.Position) then
+                if not isBlacklisted(tp) then
                     local prio = getTokenPriority(obj.Name)
                     local infernoBonus = obj.Name:lower():find("inferno") and 500 or 0
                     local score = prio * 2 + infernoBonus + distToField * 0.5 - dist * 0.3
                     if score > bestScore then
                         bestScore = score
-                        best = obj
+                        best = part
                     end
                 end
             end
@@ -725,8 +782,7 @@ local function findBestToken()
 end
 
 -- ============ ОГОНЬ / INFERNO ============
--- Огонь игрока лежит в workspace.PlayerFlames (сцythe, Fire/Demon Bee, Inferno).
--- Раньше сканировался весь workspace по имени — долго и ловит мусор.
+-- Огонь игрока лежит в workspace.PlayerFlames (scythe, Fire/Demon Bee, Inferno).
 local function findNearestFlame()
     if tick() - lastFlameScan < 0.7 then return cachedFlame end
     lastFlameScan = tick()
@@ -781,16 +837,8 @@ local function placeSprinklers()
 end
 
 -- ============ КОНВЕРТ ============
--- В BSS конверт — это кнопка PlayerGui.ScreenGui.ActivateButton ("Make Honey").
+-- В BSS конверт — кнопка PlayerGui.ScreenGui.ActivateButton ("Make Honey").
 -- Пока идёт конверт, в ней текст "Stop Making Honey".
-local function getHoneyButton()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return nil end
-    local b = pg:FindFirstChild("ActivateButton", true)
-    if b and b:IsA("GuiButton") then return b end
-    return nil
-end
-
 local function buttonText(btn)
     if not btn then return "" end
     local tb = btn:FindFirstChild("TextBox", true)
@@ -801,20 +849,83 @@ local function buttonText(btn)
     return ok and tostring(t) or ""
 end
 
+local function getHoneyButton()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local b = pg:FindFirstChild("ActivateButton", true)
+    if b and b:IsA("GuiButton") then return b end
+    -- резерв: ищем любую кнопку с текстом Make Honey / Stop Making Honey
+    local ok, found = pcall(function()
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("GuiButton") then
+                local txt = buttonText(d):lower()
+                if txt:find("make honey") or txt:find("stop making honey") then
+                    return d
+                end
+            end
+        end
+        return nil
+    end)
+    if ok then return found end
+    return nil
+end
+
 local function isMakingHoney()
     local txt = buttonText(getHoneyButton()):lower()
     return txt:find("stop") ~= nil
 end
 
+-- Способ 1: клик мышью через VirtualInputManager (с наведением курсора)
 local function clickHoneyButton(btn)
     local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
     pcall(function()
+        VirtualInputManager:SendMouseMovementEvent(pos.X, pos.Y, 0)
+    end)
+    task.wait(0.03)
+    pcall(function()
         VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
     end)
-    task.wait(0.06)
+    task.wait(0.07)
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
     end)
+    return true
+end
+
+-- Способ 2 (резерв для Xeno): вызвать обработчики кнопки напрямую.
+-- getconnections / firesignal — функции исполнителя (sUNC). Если их нет — пропускаем.
+local function fireButtonSignals(btn)
+    local fired = false
+    if type(getconnections) == "function" then
+        for _, evName in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down", "InputBegan" }) do
+            local ok, ev = pcall(function() return btn[evName] end)
+            if ok and ev then
+                local ok2, conns = pcall(getconnections, ev)
+                if ok2 and type(conns) == "table" then
+                    for _, c in ipairs(conns) do
+                        local fn = c and (c.Function or c.function)
+                        if type(fn) == "function" then
+                            pcall(fn)
+                            fired = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if type(firesignal) == "function" then
+        pcall(firesignal, btn.Activated)
+        pcall(firesignal, btn.MouseButton1Click)
+        fired = true
+    end
+    return fired
+end
+
+-- Способ 3: клавиша E (ProximityPrompt улья)
+local function pressE()
+    vimKey(Enum.KeyCode.E, true)
+    task.wait(0.12)
+    vimKey(Enum.KeyCode.E, false)
 end
 
 local function tryConvert()
@@ -822,32 +933,50 @@ local function tryConvert()
     if btn then print("[FARM] Hive button text: " .. buttonText(btn)) end
     if isMakingHoney() then return true end
 
-    local used = false
+    local startBag = getBag()
+    local method = "none"
+    local t0 = tick()
+
+    -- 1) клик мышью через VirtualInputManager
     if btn then
         clickHoneyButton(btn)
-        used = true
+        method = "VIM click"
     end
-    task.wait(0.35)
-    if not isMakingHoney() then
-        -- резерв: клавиша E у улья
-        vimKey(Enum.KeyCode.E, true)
-        task.wait(0.3)
-        vimKey(Enum.KeyCode.E, false)
-        used = true
+    t0 = tick()
+    while tick() - t0 < 0.45 and running do
+        task.wait(0.08)
+        if isMakingHoney() or getBag() < startBag - 0.01 then break end
     end
 
-    local startBag = getBag()
-    local t0 = tick()
+    -- 2) резерв: напрямую вызвать обработчики кнопки
+    if running and not isMakingHoney() and getBag() >= startBag - 0.01 and btn then
+        local fired = fireButtonSignals(btn)
+        if fired then method = "button handlers" end
+        t0 = tick()
+        while tick() - t0 < 0.45 and running do
+            task.wait(0.08)
+            if isMakingHoney() or getBag() < startBag - 0.01 then break end
+        end
+    end
+
+    -- 3) резерв: клавиша E
+    if running and not isMakingHoney() and getBag() >= startBag - 0.01 then
+        pressE()
+        method = "key E"
+    end
+
     local started = false
+    t0 = tick()
     while tick() - t0 < 2 and running do
         task.wait(0.1)
         if isMakingHoney() then started = true; break end
         if getBag() < startBag - 0.02 then started = true; break end
     end
     if not started then
-        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ")")
+        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ", method=" .. method .. ")")
         return false
     end
+    print("[FARM] Convert started via " .. method)
 
     -- ждём, пока сумка опустеет
     t0 = tick()
@@ -864,15 +993,16 @@ end
 -- ==================== src/farm.lua ====================
 --[[ src/farm.lua
  Фарм-цикл: автофарм мёда на Pepper Patch.
- Порядок приоритетов: конверт при полной сумке → спринклеры → токены (Inferno) →
- огонь/Inferno → Adaptive цветок → геометрический паттерн.
+ Приоритеты (простой ИИ выбора цели): конверт при полной сумке → спринклеры →
+ токены (Inferno) → огонь/Inferno → ближайшая необработанная группа цветов → паттерн.
  Всё перемещение — ходьба (Humanoid:MoveTo), без полётов.
 ]]
 
 local function dwellFrames(count)
     for _ = 1, count do
         if not running then return end
-        farmFrame()
+        faceFieldCenter() -- только стоя: не мешает ходьбе
+        doClick()
         task.wait(CLICK_INTERVAL)
     end
 end
@@ -893,7 +1023,7 @@ local function farmStep()
     if not hivePos then hivePos = getHivePos() end
     local onField = (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS
     local bagFull = config.convert and getBag() >= (config.convertAt / 100 - 0.01)
-    local nearHive = hivePos and (root.Position - hivePos).Magnitude <= 14
+    local nearHive = hivePos and (root.Position - hivePos).Magnitude <= 20
 
     -- Уже у улья с полной сумкой → конвертим сразу, без похода на поле
     if bagFull and nearHive and tick() >= convertBlockUntil then
@@ -936,6 +1066,13 @@ local function farmStep()
         return
     end
 
+    -- Полная сумка, но мы между ульем и полем → идём к улью, не на поле
+    if bagFull and not onField and not nearHive and tick() >= convertBlockUntil then
+        state = "to hive"
+        travelToHive()
+        return
+    end
+
     if not onField then
         travelToField()
         return
@@ -954,7 +1091,7 @@ local function farmStep()
         if token then
             state = "token: " .. token.Name
             walkTo(token.Position, TOKEN_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
-            addToBlacklist(token.Position)
+            addToBlacklist(token.Position, 4)
             tokenCollected = tokenCollected + 1
             cachedToken = nil
             lastTokenScan = 0
@@ -973,14 +1110,14 @@ local function farmStep()
         end
     end
 
-    -- Adaptive: ближайший цветок по данным игры
+    -- Adaptive: ближайшая группа цветов (ячейка поля) по оценке ИИ
     if config.pattern == "Adaptive" then
         local flower = pickFlower()
         if flower then
             local fp = flower.Position
             state = string.format("flower %.0f,%.0f", fp.X, fp.Z)
             walkTo(groundPoint(fp), FLOWER_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
-            addToBlacklist(fp)
+            addToBlacklist(fp, BLACKLIST_FLOWER_RADIUS)
             dwellFrames(4)
             return
         end
@@ -1008,7 +1145,8 @@ local function farmStep()
             if (r.Position - fieldCenter).Magnitude > FIELD_RADIUS then break end
             if config.tokens and findBestToken() then break end
             if config.convert and getBag() >= (config.convertAt / 100 - 0.01) then break end
-            farmFrame()
+            faceFieldCenter()
+            doClick()
             task.wait(CLICK_INTERVAL)
         end
     else
@@ -1180,6 +1318,7 @@ startBtn = makeBtn("START FARM", 86, Color3.fromRGB(34, 70, 40), function()
         convertCount = 0
         convertBlockUntil = 0
         cachedFlame = nil
+        lastJump = 0
         patternIndex = 1
         cachedToken = nil
         if not fieldCenter then refreshField() end
@@ -1256,7 +1395,7 @@ local help = Instance.new("TextLabel")
 help.Size = UDim2.new(1, -20, 0, 150)
 help.Position = UDim2.new(0, 10, 0, 464)
 help.BackgroundTransparency = 1
-help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, no jumps in field.\n• Flowers: workspace.Flowers in Pepper Patch bounds.\n• Flames: workspace.PlayerFlames. Tokens: workspace.Collectibles.\n• Hive convert: clicks the Make Honey button (ScreenGui.ActivateButton).\n• Travel by pepper_route.txt. F9 logs: [FARM] [ROUTE] [FIELD]."
+help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, no jumps in field, no double jumps.\n• Flowers: workspace.Flowers grouped in cells, AI picks best cell.\n• Flames: workspace.PlayerFlames. Tokens: workspace.Collectibles.\n• Hive convert: VIM click, then button handlers, then key E.\n• Travel by pepper_route.txt. F9 logs: [FARM] [ROUTE] [FIELD]."
 help.TextColor3 = Color3.fromRGB(115, 155, 125)
 help.TextSize = 9
 help.Font = Enum.Font.Gotham

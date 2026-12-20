@@ -1,14 +1,15 @@
 --[[ src/farm.lua
  Фарм-цикл: автофарм мёда на Pepper Patch.
- Порядок приоритетов: конверт при полной сумке → спринклеры → токены (Inferno) →
- огонь/Inferno → Adaptive цветок → геометрический паттерн.
+ Приоритеты (простой ИИ выбора цели): конверт при полной сумке → спринклеры →
+ токены (Inferno) → огонь/Inferno → ближайшая необработанная группа цветов → паттерн.
  Всё перемещение — ходьба (Humanoid:MoveTo), без полётов.
 ]]
 
 local function dwellFrames(count)
     for _ = 1, count do
         if not running then return end
-        farmFrame()
+        faceFieldCenter() -- только стоя: не мешает ходьбе
+        doClick()
         task.wait(CLICK_INTERVAL)
     end
 end
@@ -29,7 +30,7 @@ local function farmStep()
     if not hivePos then hivePos = getHivePos() end
     local onField = (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS
     local bagFull = config.convert and getBag() >= (config.convertAt / 100 - 0.01)
-    local nearHive = hivePos and (root.Position - hivePos).Magnitude <= 14
+    local nearHive = hivePos and (root.Position - hivePos).Magnitude <= 20
 
     -- Уже у улья с полной сумкой → конвертим сразу, без похода на поле
     if bagFull and nearHive and tick() >= convertBlockUntil then
@@ -72,6 +73,13 @@ local function farmStep()
         return
     end
 
+    -- Полная сумка, но мы между ульем и полем → идём к улью, не на поле
+    if bagFull and not onField and not nearHive and tick() >= convertBlockUntil then
+        state = "to hive"
+        travelToHive()
+        return
+    end
+
     if not onField then
         travelToField()
         return
@@ -90,7 +98,7 @@ local function farmStep()
         if token then
             state = "token: " .. token.Name
             walkTo(token.Position, TOKEN_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
-            addToBlacklist(token.Position)
+            addToBlacklist(token.Position, 4)
             tokenCollected = tokenCollected + 1
             cachedToken = nil
             lastTokenScan = 0
@@ -109,14 +117,14 @@ local function farmStep()
         end
     end
 
-    -- Adaptive: ближайший цветок по данным игры
+    -- Adaptive: ближайшая группа цветов (ячейка поля) по оценке ИИ
     if config.pattern == "Adaptive" then
         local flower = pickFlower()
         if flower then
             local fp = flower.Position
             state = string.format("flower %.0f,%.0f", fp.X, fp.Z)
             walkTo(groundPoint(fp), FLOWER_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
-            addToBlacklist(fp)
+            addToBlacklist(fp, BLACKLIST_FLOWER_RADIUS)
             dwellFrames(4)
             return
         end
@@ -144,7 +152,8 @@ local function farmStep()
             if (r.Position - fieldCenter).Magnitude > FIELD_RADIUS then break end
             if config.tokens and findBestToken() then break end
             if config.convert and getBag() >= (config.convertAt / 100 - 0.01) then break end
-            farmFrame()
+            faceFieldCenter()
+            doClick()
             task.wait(CLICK_INTERVAL)
         end
     else

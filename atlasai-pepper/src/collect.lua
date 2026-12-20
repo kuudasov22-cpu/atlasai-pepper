@@ -1,6 +1,6 @@
 --[[ src/collect.lua
  Клики инструментом, токены (Inferno в приоритете), огонь/Inferno,
- спринклеры (слот 3, 3 штуки), конверт у улья через ProximityPrompt.
+ спринклеры (слот 3, 3 штуки), конверт у улья (кнопка Make Honey).
 ]]
 
 local function doClick()
@@ -28,13 +28,23 @@ local function doClick()
     end)
 end
 
--- Каждый кадр фарма: лицом к центру поля + удар инструментом
+-- Каждый кадр движения/фарма: только удар инструментом.
+-- Поворот через CFrame делается отдельно (faceFieldCenter), когда персонаж стоит:
+-- если менять CFrame каждый кадр при ходьбе, персонаж дёргается на месте.
 local function farmFrame()
-    faceFieldCenter()
     doClick()
 end
 
 -- ============ ТОКЕНЫ ============
+local function tokenPart(obj)
+    if obj:IsA("BasePart") then return obj end
+    if obj:IsA("Model") then
+        if obj.PrimaryPart then return obj.PrimaryPart end
+        return obj:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
+
 local function findBestToken()
     if tick() - lastTokenScan < 0.3 then return cachedToken end
     lastTokenScan = tick()
@@ -48,17 +58,19 @@ local function findBestToken()
 
     local best, bestScore = nil, -1
     for _, obj in ipairs(collectibles:GetChildren()) do
-        if obj:IsA("BasePart") then
-            local dist = (obj.Position - rootPos).Magnitude
-            local distToField = fieldCenter and (obj.Position - fieldCenter).Magnitude or 999
+        local part = tokenPart(obj)
+        if part then
+            local tp = part.Position
+            local dist = (tp - rootPos).Magnitude
+            local distToField = fieldCenter and (tp - fieldCenter).Magnitude or 999
             if dist <= TOKEN_RADIUS and distToField <= FIELD_SCAN_RADIUS then
-                if not isBlacklisted(obj.Position) then
+                if not isBlacklisted(tp) then
                     local prio = getTokenPriority(obj.Name)
                     local infernoBonus = obj.Name:lower():find("inferno") and 500 or 0
                     local score = prio * 2 + infernoBonus + distToField * 0.5 - dist * 0.3
                     if score > bestScore then
                         bestScore = score
-                        best = obj
+                        best = part
                     end
                 end
             end
@@ -69,8 +81,7 @@ local function findBestToken()
 end
 
 -- ============ ОГОНЬ / INFERNO ============
--- Огонь игрока лежит в workspace.PlayerFlames (сцythe, Fire/Demon Bee, Inferno).
--- Раньше сканировался весь workspace по имени — долго и ловит мусор.
+-- Огонь игрока лежит в workspace.PlayerFlames (scythe, Fire/Demon Bee, Inferno).
 local function findNearestFlame()
     if tick() - lastFlameScan < 0.7 then return cachedFlame end
     lastFlameScan = tick()
@@ -125,16 +136,8 @@ local function placeSprinklers()
 end
 
 -- ============ КОНВЕРТ ============
--- В BSS конверт — это кнопка PlayerGui.ScreenGui.ActivateButton ("Make Honey").
+-- В BSS конверт — кнопка PlayerGui.ScreenGui.ActivateButton ("Make Honey").
 -- Пока идёт конверт, в ней текст "Stop Making Honey".
-local function getHoneyButton()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return nil end
-    local b = pg:FindFirstChild("ActivateButton", true)
-    if b and b:IsA("GuiButton") then return b end
-    return nil
-end
-
 local function buttonText(btn)
     if not btn then return "" end
     local tb = btn:FindFirstChild("TextBox", true)
@@ -145,20 +148,83 @@ local function buttonText(btn)
     return ok and tostring(t) or ""
 end
 
+local function getHoneyButton()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local b = pg:FindFirstChild("ActivateButton", true)
+    if b and b:IsA("GuiButton") then return b end
+    -- резерв: ищем любую кнопку с текстом Make Honey / Stop Making Honey
+    local ok, found = pcall(function()
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("GuiButton") then
+                local txt = buttonText(d):lower()
+                if txt:find("make honey") or txt:find("stop making honey") then
+                    return d
+                end
+            end
+        end
+        return nil
+    end)
+    if ok then return found end
+    return nil
+end
+
 local function isMakingHoney()
     local txt = buttonText(getHoneyButton()):lower()
     return txt:find("stop") ~= nil
 end
 
+-- Способ 1: клик мышью через VirtualInputManager (с наведением курсора)
 local function clickHoneyButton(btn)
     local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
     pcall(function()
+        VirtualInputManager:SendMouseMovementEvent(pos.X, pos.Y, 0)
+    end)
+    task.wait(0.03)
+    pcall(function()
         VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
     end)
-    task.wait(0.06)
+    task.wait(0.07)
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
     end)
+    return true
+end
+
+-- Способ 2 (резерв для Xeno): вызвать обработчики кнопки напрямую.
+-- getconnections / firesignal — функции исполнителя (sUNC). Если их нет — пропускаем.
+local function fireButtonSignals(btn)
+    local fired = false
+    if type(getconnections) == "function" then
+        for _, evName in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down", "InputBegan" }) do
+            local ok, ev = pcall(function() return btn[evName] end)
+            if ok and ev then
+                local ok2, conns = pcall(getconnections, ev)
+                if ok2 and type(conns) == "table" then
+                    for _, c in ipairs(conns) do
+                        local fn = c and (c.Function or c.function)
+                        if type(fn) == "function" then
+                            pcall(fn)
+                            fired = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if type(firesignal) == "function" then
+        pcall(firesignal, btn.Activated)
+        pcall(firesignal, btn.MouseButton1Click)
+        fired = true
+    end
+    return fired
+end
+
+-- Способ 3: клавиша E (ProximityPrompt улья)
+local function pressE()
+    vimKey(Enum.KeyCode.E, true)
+    task.wait(0.12)
+    vimKey(Enum.KeyCode.E, false)
 end
 
 local function tryConvert()
@@ -166,32 +232,50 @@ local function tryConvert()
     if btn then print("[FARM] Hive button text: " .. buttonText(btn)) end
     if isMakingHoney() then return true end
 
-    local used = false
+    local startBag = getBag()
+    local method = "none"
+    local t0 = tick()
+
+    -- 1) клик мышью через VirtualInputManager
     if btn then
         clickHoneyButton(btn)
-        used = true
+        method = "VIM click"
     end
-    task.wait(0.35)
-    if not isMakingHoney() then
-        -- резерв: клавиша E у улья
-        vimKey(Enum.KeyCode.E, true)
-        task.wait(0.3)
-        vimKey(Enum.KeyCode.E, false)
-        used = true
+    t0 = tick()
+    while tick() - t0 < 0.45 and running do
+        task.wait(0.08)
+        if isMakingHoney() or getBag() < startBag - 0.01 then break end
     end
 
-    local startBag = getBag()
-    local t0 = tick()
+    -- 2) резерв: напрямую вызвать обработчики кнопки
+    if running and not isMakingHoney() and getBag() >= startBag - 0.01 and btn then
+        local fired = fireButtonSignals(btn)
+        if fired then method = "button handlers" end
+        t0 = tick()
+        while tick() - t0 < 0.45 and running do
+            task.wait(0.08)
+            if isMakingHoney() or getBag() < startBag - 0.01 then break end
+        end
+    end
+
+    -- 3) резерв: клавиша E
+    if running and not isMakingHoney() and getBag() >= startBag - 0.01 then
+        pressE()
+        method = "key E"
+    end
+
     local started = false
+    t0 = tick()
     while tick() - t0 < 2 and running do
         task.wait(0.1)
         if isMakingHoney() then started = true; break end
         if getBag() < startBag - 0.02 then started = true; break end
     end
     if not started then
-        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ")")
+        warn("[FARM] Convert did not start (button=" .. tostring(btn ~= nil) .. ", method=" .. method .. ")")
         return false
     end
+    print("[FARM] Convert started via " .. method)
 
     -- ждём, пока сумка опустеет
     t0 = tick()

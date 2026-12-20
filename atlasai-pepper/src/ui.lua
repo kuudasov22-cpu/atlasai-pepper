@@ -101,6 +101,7 @@ startBtn = makeBtn("START FARM", 86, Color3.fromRGB(34, 70, 40), function()
         convertCount = 0
         convertBlockUntil = 0
         cachedFlame = nil
+        lastJump = 0
         patternIndex = 1
         cachedToken = nil
         if not fieldCenter then refreshField() end
@@ -177,7 +178,7 @@ local help = Instance.new("TextLabel")
 help.Size = UDim2.new(1, -20, 0, 150)
 help.Position = UDim2.new(0, 10, 0, 464)
 help.BackgroundTransparency = 1
-help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, no jumps in field.\n• Flowers: workspace.Flowers in Pepper Patch bounds.\n• Flames: workspace.PlayerFlames. Tokens: workspace.Collectibles.\n• Hive convert: clicks the Make Honey button (ScreenGui.ActivateButton).\n• Travel by pepper_route.txt. F9 logs: [FARM] [ROUTE] [FIELD]."
+help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, no jumps in field, no double jumps.\n• Flowers: workspace.Flowers grouped in cells, AI picks best cell.\n• Flames: workspace.PlayerFlames. Tokens: workspace.Collectibles.\n• Hive convert: VIM click, then button handlers, then key E.\n• Travel by pepper_route.txt. F9 logs: [FARM] [ROUTE] [FIELD]."
 help.TextColor3 = Color3.fromRGB(115, 155, 125)
 help.TextSize = 9
 help.Font = Enum.Font.Gotham

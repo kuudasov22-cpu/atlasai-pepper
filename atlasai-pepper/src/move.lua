@@ -1,7 +1,7 @@
 --[[ src/move.lua
  Ходьба по земле: Humanoid:MoveTo каждый кадр, направление к цели,
- проверка по расстоянию, шаг вбок при застревании, прыжок на уступе.
- Плюс проход по маршруту pepper_route.txt (координаты + флаги прыжка).
+ шаг вбок при застревании. Прыжок — только на точке маршрута с флагом jump,
+ один раз, с земли и с паузой JUMP_COOLDOWN (без двойных прыжков).
 ]]
 
 local function newStepper()
@@ -40,6 +40,7 @@ local function moveStep(st, target, arriveRadius, use3D)
             st.sidestepPos = nil
             st.checkPos = pos
             st.frames = 0
+            st.arrivedCount = (st.arrivedCount or 0) + 1
         else
             pcall(function() hum:MoveTo(st.sidestepPos) end)
             return "moving"
@@ -58,7 +59,9 @@ local function moveStep(st, target, arriveRadius, use3D)
             local dir = flatDelta.Unit
             local perp = Vector3.new(-dir.Z, 0, dir.X) * st.side
             st.side = -st.side
-            st.sidestepPos = Vector3.new(pos.X, pos.Y, pos.Z) + perp * SIDESTEP_LENGTH + dir * 1.5
+            -- чем больше попыток обхода, тем шире шаг вбок
+            local extra = math.min((st.arrivedCount or 0) + 1, 3)
+            st.sidestepPos = Vector3.new(pos.X, pos.Y, pos.Z) + perp * (SIDESTEP_LENGTH * extra * 0.7) + dir * 1.5
             st.sidestepFrames = 0
             pcall(function() hum:MoveTo(st.sidestepPos) end)
             return "stuck", st.sidestepPos
@@ -69,7 +72,7 @@ local function moveStep(st, target, arriveRadius, use3D)
 end
 
 -- Ходьба до точки. Лимит кадров = из дистанции и WalkSpeed, не из таймера.
--- onFrame(root) вызывается каждый кадр (клики/поворот). Стоп по running=false.
+-- onFrame(root) вызывается каждый кадр (клики). Стоп по running=false.
 local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local hum = getHum()
     local root = getRoot()
@@ -79,7 +82,6 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local maxFrames = math.ceil(((dist / speed) * (factor or WALK_TIME_FACTOR) + 0.75) * 60)
     local st = newStepper()
     local frames = 0
-    -- В поле не прыгаем вообще: только шаг вбок и обход преграды.
     while frames < maxFrames and running do
         local res = moveStep(st, target, arriveRadius or FARM_ARRIVE_RADIUS, use3D)
         if res == "arrived" then return true end
@@ -127,8 +129,20 @@ local function nearestRouteIndex(pos)
     return best, bestD
 end
 
--- Проход по точкам маршрута от from до to с шагом step (+1 / -1)
+-- Один прыжок: только с земли и не чаще JUMP_COOLDOWN.
+local function routeJump(hum)
+    if not hum then return false end
+    if isAirborne(hum) then return false end
+    if tick() - lastJump < JUMP_COOLDOWN then return false end
+    lastJump = tick()
+    pcall(function() hum.Jump = true end)
+    return true
+end
+
+-- Проход по точкам маршрута от from до to с шагом step (+1 / -1).
+-- Возвращает true, если маршрут пройден, false — если застряли (тогда идём напрямую).
 local function followRoute(from, to, step, label)
+    local fails = 0
     for i = from, to, step do
         if not running then return false end
         local p = routePoints[i]
@@ -141,49 +155,53 @@ local function followRoute(from, to, step, label)
             if not hum or not root then return false end
             local speed = math.max(hum.WalkSpeed or 16, 8)
             local dist = (target - root.Position).Magnitude
-            local maxFrames = math.ceil(((dist / speed) * ROUTE_TIME_FACTOR + 1.5) * 60)
+            local maxFrames = math.ceil(((dist / speed) * ROUTE_TIME_FACTOR + 0.5) * 60)
             local frames = 0
-            local jumpTries = 0
+            local stuckEvents = 0
 
-            -- Прыжок ДО движения к точке с флагом jump
+            -- Прыжок на точке с флагом jump: один раз, без повторов и без Space.
             if p.jump then
-                doJump(hum)
-                jumpTries = 1
+                routeJump(hum)
                 local airFrames = 0
-                while airFrames < 8 and running do
+                while airFrames < 6 and running do
                     task.wait()
                     hum = getHum()
                     if not hum or isAirborne(hum) then break end
                     airFrames = airFrames + 1
                 end
-                if hum and not isAirborne(hum) then
-                    vimKey(Enum.KeyCode.Space, true)
-                    task.wait()
-                    vimKey(Enum.KeyCode.Space, false)
-                end
             end
 
+            local arrived = false
             while frames < maxFrames and running do
                 hum = getHum()
                 if not hum then break end
                 local res = moveStep(st, target, radius, false)
-                if res == "arrived" or res == "nochar" then break end
-                if res == "stuck" and not isAirborne(hum) and jumpTries < 3 then
-                    jumpTries = jumpTries + 1
-                    doJump(hum)
+                if res == "arrived" then arrived = true; break end
+                if res == "nochar" then return false end
+                if res == "stuck" then
+                    stuckEvents = stuckEvents + 1
+                    if stuckEvents >= 4 then break end -- не бьёмся в стену, идём дальше
                 end
                 frames = frames + 1
                 task.wait()
             end
-            if frames >= maxFrames and running then
-                warn(string.format("[ROUTE] %s point %d/%d timeout, next point", label, i, to))
+            if not arrived and running then
+                warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
+                fails = fails + 1
+                if fails >= 3 then
+                    warn(string.format("[ROUTE] %s: 3 points failed — walking direct", label))
+                    return false
+                end
+            else
+                fails = 0
             end
         end
     end
     return true
 end
 
--- Поворот персонажа лицом к центру поля (только поворот, без движения)
+-- Поворот персонажа лицом к центру поля.
+-- Вызывать только когда персонаж стоит (в dwell), не во время ходьбы.
 local function faceFieldCenter()
     if not config.faceCenter then return end
     local root = getRoot()
@@ -214,9 +232,16 @@ local function travelToField()
         end
     end
 
-    if fieldCenter then
+    root = getRoot()
+    if root and (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS then return true end
+
+    -- Прямой заход в поле (с повтором при застревании)
+    for _ = 1, 2 do
+        if not running then break end
         state = "to field"
-        walkTo(groundPoint(fieldCenter), FIELD_RADIUS * 0.6, ROUTE_TIME_FACTOR, nil, false)
+        if walkTo(groundPoint(fieldCenter), FIELD_RADIUS * 0.6, ROUTE_TIME_FACTOR + 1, nil, false) then break end
+        root = getRoot()
+        if root and (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS then break end
     end
     root = getRoot()
     return root and fieldCenter and (root.Position - fieldCenter).Magnitude <= FIELD_RADIUS
@@ -225,7 +250,7 @@ end
 local function travelToHive()
     local root = getRoot()
     if not root or not hivePos then return false end
-    if (root.Position - hivePos).Magnitude <= 12 then return true end
+    if (root.Position - hivePos).Magnitude <= 14 then return true end
 
     if config.routeTravel and #routePoints > 0 then
         local idx, d = nearestRouteIndex(root.Position)
@@ -244,7 +269,12 @@ local function travelToHive()
     end
 
     state = "to hive"
-    walkTo(groundPoint(hivePos), 8, ROUTE_TIME_FACTOR, nil, false)
+    for _ = 1, 2 do
+        if not running then break end
+        if walkTo(groundPoint(hivePos), 8, ROUTE_TIME_FACTOR + 1, nil, false) then break end
+        root = getRoot()
+        if root and (root.Position - hivePos).Magnitude <= 15 then break end
+    end
     root = getRoot()
-    return root and (root.Position - hivePos).Magnitude <= 15
+    return root and (root.Position - hivePos).Magnitude <= 18
 end

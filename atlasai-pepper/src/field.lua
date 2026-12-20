@@ -154,7 +154,9 @@ local function refreshField()
     return fieldCenter ~= nil
 end
 
--- Adaptive: ближайший цветок по данным игры (не по экрану)
+-- Adaptive (ИИ выбора цели): цветы группируются в ячейки поля.
+-- Оценка ячейки: близость + число цветов в ней + бонус за неисследованность − штраф за край поля.
+-- Так персонаж реально ходит по полю, а не топчется на одном цветке.
 local function pickFlower()
     local root = getRoot()
     if not root then return nil end
@@ -165,20 +167,35 @@ local function pickFlower()
     if #flowers == 0 then return nil end
     cleanBlacklist()
     local pos = root.Position
-    local best, bestScore = nil, -math.huge
+    local cells = {}
     for _, f in ipairs(flowers) do
         if f.Parent then
             local fp = f.Position
-            if not isBlacklisted(fp) then
-                local d = (fp - pos).Magnitude
-                local df = fieldCenter and (fp - fieldCenter).Magnitude or 999
-                if df <= FIELD_RADIUS + 25 then
-                    local score = -d - df * 0.1
-                    if score > bestScore then
-                        bestScore = score
-                        best = f
-                    end
+            local df = fieldCenter and (fp - fieldCenter).Magnitude or 999
+            if df <= FIELD_RADIUS + 25 then
+                local key = math.floor(fp.X / FLOWER_CELL_SIZE) .. ":" .. math.floor(fp.Z / FLOWER_CELL_SIZE)
+                local c = cells[key]
+                if not c then
+                    c = { x = 0, y = 0, z = 0, n = 0 }
+                    cells[key] = c
                 end
+                c.x = c.x + fp.X
+                c.y = c.y + fp.Y
+                c.z = c.z + fp.Z
+                c.n = c.n + 1
+            end
+        end
+    end
+    local best, bestScore = nil, -math.huge
+    for _, c in pairs(cells) do
+        local cp = Vector3.new(c.x / c.n, c.y / c.n, c.z / c.n)
+        if not isBlacklisted(cp) then
+            local d = (cp - pos).Magnitude
+            local df = fieldCenter and (cp - fieldCenter).Magnitude or 0
+            local score = -d - df * 0.05 + math.min(c.n, 12) * 0.4 + math.random() * 2.5
+            if score > bestScore then
+                bestScore = score
+                best = { Position = cp, Name = "Flowers", flowers = c.n }
             end
         end
     end
