@@ -17,7 +17,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.9.0"
+local VERSION = "2.10.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -49,6 +49,11 @@ local SIDESTEP_FRAMES = 22
 local ROUTE_TIME_FACTOR = 2.5
 local WALK_TIME_FACTOR = 3
 local JUMP_COOLDOWN = 1.6          -- пауза между прыжками (без двойных прыжков), сек
+local CLIMB_TAKEOFF_RADIUS = 1.4   -- точка разбега прыжка: идём точно в неё
+local CLIMB_ARRIVE_RADIUS = 3.0    -- точка приземления на верху
+local CLIMB_RUNUP_TIME = 0.25      -- разбег перед прыжком, сек
+local CLIMB_MAX_SPAN = 28          -- макс. длина одного прыжка по земле, стадов
+local CLIMB_MAX_RISE = 18          -- макс. подъём одного прыжка, стадов
 local CONVERT_WAIT = 90            -- сколько ждать конвертацию мёда, сек
 local HIVE_ARRIVE_RADIUS = 18      -- радиус "у своего улья"
 local CONVERT_RETRY_DELAY = 4      -- пауза перед повтором конверта, сек
@@ -755,7 +760,8 @@ __mods["navPlan"] = navPlan
 end
 local navPlan = __mods["navPlan"]
 
--- ==================== src/move.lua ====================
+-- ==================== src/move.lua (block) ====================
+do
 --[[ src/move.lua
  Ходьба по земле: Humanoid:MoveTo каждый кадр, направление к цели,
  шаг вбок при застревании. Прыжок — только на точке маршрута с флагом jump,
@@ -771,6 +777,17 @@ local function resetStepper(st)
     st.frames = 0
     st.sidestepPos = nil
     st.sidestepFrames = 0
+end
+
+-- Один прыжок: только с земли и не чаще JUMP_COOLDOWN (без двойных прыжков).
+local function routeJump(hum)
+    if not hum then return false end
+    if isAirborne(hum) then return false end
+    if tick() - lastJump < JUMP_COOLDOWN then return false end
+    lastJump = tick()
+    pcall(function() hum.Jump = true end)
+    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    return true
 end
 
 -- Один кадр движения к цели. Возвращает: "arrived" | "moving" | "stuck" | "nochar"
@@ -814,6 +831,14 @@ local function moveStep(st, target, arriveRadius, use3D)
         st.checkPos = pos
         st.frames = 0
         if moved < STUCK_MIN_MOVE and flatDist > 0.01 then
+            -- Цель выше нас (уступ/угол): прыгаем, прижимаясь к цели, без шага вбок.
+            -- Если прыжок не помог, следующий срыв застревания даст шаг вбок.
+            if target.Y > pos.Y + 2.0 and routeJump(hum) then
+                pcall(function() hum:MoveTo(target) end)
+                st.checkPos = pos
+                st.frames = 0
+                return "stuck"
+            end
             local dir = flatDelta.Unit
             local perp = Vector3.new(-dir.Z, 0, dir.X) * st.side
             st.side = -st.side
@@ -980,19 +1005,110 @@ local function nearestRouteIndex(pos)
     return best, bestD
 end
 
--- Один прыжок: только с земли и не чаще JUMP_COOLDOWN.
-local function routeJump(hum)
-    if not hum then return false end
-    if isAirborne(hum) then return false end
-    if tick() - lastJump < JUMP_COOLDOWN then return false end
-    lastJump = tick()
-    pcall(function() hum.Jump = true end)
-    return true
+-- ============ ПРЫЖОК В УГОЛ (группа прыжковых точек = один прыжок) ============
+-- В маршруте полёт записан 2-3 точками с флагом jump. Это ОДИН прыжок:
+-- разбег в точке до группы, приземление в последней точке группы.
+-- Бот идёт точно в точку разбега, разбегается в сторону приземления, прыгает
+-- с земли (один раз, без двойного) и в полёте прижимается к точке приземления —
+-- так он заходит в угол и забирается на уступ. Шаг вбок не делается.
+local function jumpGroup(tk, ld, topY)
+    if not tk or not ld then return false end
+    local tkx, tkz, tky = tk.x, tk.z, tk.y
+    local ldx, ldz, ldy = ld.x, ld.z, ld.y
+    local needY = math.max(ldy, topY or ldy) - 1.5
+    local rise = math.max(needY - tky, 0)
+    local maxJumps = math.clamp(math.ceil(rise / 11) + 1, 1, 3)
+    local attempts = 0
+    local drift = false -- после неудачной попытки прыгаем с места, не возвращаясь в разбег
+    local phase = "toTakeoff" -- toTakeoff | air | onTop
+    local runStart = nil
+    local airStart = 0
+    local t0 = tick()
+    local maxTime = 3 + maxJumps * (JUMP_COOLDOWN + 1.5) + 4
+
+    while running and tick() - t0 < maxTime do
+        local root = getRoot()
+        local hum = getHum()
+        if not root or not hum then return false end
+        local pos = root.Position
+        local flatTake = Vector3.new(tkx - pos.X, 0, tkz - pos.Z).Magnitude
+        local flatLand = Vector3.new(ldx - pos.X, 0, ldz - pos.Z).Magnitude
+
+        if phase == "air" then
+            if isAirborne(hum) then
+                -- в полёте: прижимаемся к точке приземления (в угол)
+                pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
+            elseif tick() - airStart < 0.6 then
+                -- прыжок только начался: ждём отрыва и жмём к приземлению
+                pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
+            elseif pos.Y >= needY then
+                phase = "onTop"
+            else
+                -- приземлились, но не на верху: ещё прыжок
+                if attempts >= maxJumps then return false end
+                drift = true
+                phase = "toTakeoff"
+                runStart = nil
+            end
+        elseif phase == "onTop" then
+            if flatLand <= CLIMB_ARRIVE_RADIUS then
+                pcall(function() hum:MoveTo(pos) end)
+                return true
+            end
+            pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
+        else -- toTakeoff
+            if not drift and flatTake > CLIMB_TAKEOFF_RADIUS then
+                -- идём точно в точку разбега (без шага вбок)
+                runStart = nil
+                pcall(function() hum:MoveTo(Vector3.new(tkx, pos.Y, tkz)) end)
+            elseif isAirborne(hum) then
+                pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
+            elseif tick() - lastJump < JUMP_COOLDOWN then
+                -- пауза между прыжками
+                runStart = nil
+                pcall(function()
+                    if drift then hum:MoveTo(pos)
+                    else hum:MoveTo(Vector3.new(tkx, pos.Y, tkz)) end
+                end)
+            else
+                -- разбег в сторону приземления и прыжок с земли
+                if not runStart then runStart = tick() end
+                pcall(function() hum:MoveTo(Vector3.new(ldx, pos.Y, ldz)) end)
+                if tick() - runStart >= CLIMB_RUNUP_TIME and routeJump(hum) then
+                    attempts = attempts + 1
+                    phase = "air"
+                    airStart = tick()
+                    runStart = nil
+                end
+            end
+        end
+        task.wait()
+    end
+    return false
+end
+
+-- Последняя точка группы подряд идущих прыжковых точек от i в направлении step.
+-- Группа рвётся, если прыжок стал бы длиннее CLIMB_MAX_SPAN или выше CLIMB_MAX_RISE.
+local function jumpGroupEnd(i, to, step)
+    local tk = routePoints[i - step] or routePoints[i]
+    local last = i
+    while true do
+        local nb = last + step
+        if (step > 0 and nb > to) or (step < 0 and nb < to) then break end
+        local nxt = routePoints[nb]
+        if not nxt or not nxt.jump then break end
+        local span = Vector3.new(nxt.x - tk.x, 0, nxt.z - tk.z).Magnitude
+        local rise = nxt.y - tk.y
+        if span > CLIMB_MAX_SPAN or rise > CLIMB_MAX_RISE then break end
+        last = nb
+    end
+    return last
 end
 
 -- Проход по точкам маршрута от from до to с шагом step (+1 / -1).
--- Маршрут уже обходит стены, поэтому идём к точкам напрямую (walkTo) без A*.
--- A* подключается только если на точке застряли.
+-- Обычные точки — прямой ход (walkTo). Группа прыжковых точек — один прыжок
+-- (jumpGroup: разбег → прыжок в угол → приземление). При неудаче — запасной
+-- проход по точкам и A*.
 local function followRoute(from, to, step, label)
     local i = from
     local guard = 0
@@ -1009,29 +1125,81 @@ local function followRoute(from, to, step, label)
         end
         local p = routePoints[i]
         if p then
-            local target = Vector3.new(p.x, p.y, p.z)
-            local radius = p.jump and JUMP_ARRIVE_RADIUS or POINT_ARRIVE_RADIUS
-
-            local ok = walkTo(target, radius, ROUTE_TIME_FACTOR, nil, false)
-            if not ok and running then
-                local hum = getHum()
-                if hum then routeJump(hum) end
-                task.wait(0.1)
-                ok = walkTo(target, radius + 2.5, ROUTE_TIME_FACTOR, nil, false)
+            if p.jump then
+                local last = jumpGroupEnd(i, to, step)
+                local tk = routePoints[i - step] or p
+                local ld = routePoints[last]
+                local after = routePoints[last + step]
+                local topY = nil
+                if after and not after.jump then topY = after.y end
+                if ld.y > tk.y + 2.0 then
+                    -- подъём: один прыжок из точки разбега в точку приземления
+                    local ok = jumpGroup(tk, ld, topY)
+                    if ok then
+                        i = last + step
+                    else
+                        warn(string.format("[ROUTE] %s jump %d-%d failed", label, i, last))
+                        -- запасной вариант: по точкам, как раньше
+                        local k = i
+                        while true do
+                            if not running then break end
+                            local q = routePoints[k]
+                            local target = Vector3.new(q.x, q.y, q.z)
+                            local ok2 = walkTo(target, JUMP_ARRIVE_RADIUS, ROUTE_TIME_FACTOR, nil, false)
+                            if not ok2 and running then
+                                local hum = getHum()
+                                if hum then routeJump(hum) end
+                                task.wait(0.1)
+                                ok2 = walkTo(target, JUMP_ARRIVE_RADIUS + 2.5, ROUTE_TIME_FACTOR, nil, false)
+                            end
+                            if not ok2 and running then
+                                navTo(target, JUMP_ARRIVE_RADIUS + 1.5, ROUTE_TIME_FACTOR, nil, false)
+                            end
+                            if running then
+                                local hum = getHum()
+                                if hum then routeJump(hum) end
+                            end
+                            if not ok2 and running then
+                                warn(string.format("[ROUTE] %s point %d/%d skipped", label, k, to))
+                            end
+                            if k == last then break end
+                            k = k + step
+                        end
+                        i = last + step
+                    end
+                else
+                    -- спуск: прыжок не нужен, просто идём в точку приземления
+                    local target = Vector3.new(ld.x, ld.y, ld.z)
+                    local ok2 = walkTo(target, POINT_ARRIVE_RADIUS + 1.5, ROUTE_TIME_FACTOR, nil, false)
+                    if not ok2 and running then
+                        ok2 = navTo(target, POINT_ARRIVE_RADIUS + 2, ROUTE_TIME_FACTOR, nil, false)
+                    end
+                    if not ok2 and running then
+                        warn(string.format("[ROUTE] %s group %d-%d skipped", label, i, last))
+                    end
+                    i = last + step
+                end
+            else
+                local target = Vector3.new(p.x, p.y, p.z)
+                local ok = walkTo(target, POINT_ARRIVE_RADIUS, ROUTE_TIME_FACTOR, nil, false)
+                if not ok and running then
+                    local hum = getHum()
+                    if hum then routeJump(hum) end
+                    task.wait(0.1)
+                    ok = walkTo(target, POINT_ARRIVE_RADIUS + 2.5, ROUTE_TIME_FACTOR, nil, false)
+                end
+                if not ok and running then
+                    -- застряли на точке: один раз пробуем обход A*
+                    ok = navTo(target, POINT_ARRIVE_RADIUS + 1.5, ROUTE_TIME_FACTOR, nil, false)
+                end
+                if not ok and running then
+                    warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
+                end
+                i = i + step
             end
-            if not ok and running then
-                -- застряли на точке: один раз пробуем обход A*
-                ok = navTo(target, radius + 1.5, ROUTE_TIME_FACTOR, nil, false)
-            end
-            if p.jump and running then
-                local hum = getHum()
-                if hum then routeJump(hum) end
-            end
-            if not ok and running then
-                warn(string.format("[ROUTE] %s point %d/%d skipped", label, i, to))
-            end
+        else
+            i = i + step
         end
-        i = i + step
     end
     return true
 end
@@ -1121,6 +1289,17 @@ local function travelToHive()
     return root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS + 4
 end
 
+__mods["navTo"] = navTo
+__mods["faceFieldCenter"] = faceFieldCenter
+__mods["travelToField"] = travelToField
+__mods["travelToHive"] = travelToHive
+__mods["loadRoute"] = loadRoute
+end
+local navTo = __mods["navTo"]
+local faceFieldCenter = __mods["faceFieldCenter"]
+local travelToField = __mods["travelToField"]
+local travelToHive = __mods["travelToHive"]
+local loadRoute = __mods["loadRoute"]
 
 -- ==================== src/collect.lua ====================
 --[[ src/collect.lua

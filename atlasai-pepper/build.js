@@ -11,6 +11,16 @@ const root = __dirname;
 // export — имена, которые модуль отдаёт наружу через __mods.
 const WRAP = {
     nav: { export: ["navPlan"], after: ['local navPlan = __mods["navPlan"]'] },
+    move: {
+        export: ["navTo", "faceFieldCenter", "travelToField", "travelToHive", "loadRoute"],
+        after: [
+            'local navTo = __mods["navTo"]',
+            'local faceFieldCenter = __mods["faceFieldCenter"]',
+            'local travelToField = __mods["travelToField"]',
+            'local travelToHive = __mods["travelToHive"]',
+            'local loadRoute = __mods["loadRoute"]',
+        ],
+    },
     ui: { export: [] },
 };
 
