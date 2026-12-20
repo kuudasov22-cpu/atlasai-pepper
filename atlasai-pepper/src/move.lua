@@ -177,7 +177,7 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
                 stuckCount = 0
             else
                 -- уступ впереди: один прыжок с земли, с паузой JUMP_COOLDOWN
-                if wp.Y > pos.Y + 2.2 and not isAirborne(hum) and tick() - lastJump >= JUMP_COOLDOWN then
+                if wp.Y > pos.Y + 1.4 and not isAirborne(hum) and tick() - lastJump >= JUMP_COOLDOWN then
                     lastJump = tick()
                     pcall(function() hum.Jump = true end)
                 end
@@ -276,6 +276,13 @@ local function followRoute(from, to, step, label)
         guard = guard + 1
         if not running then return false end
         if (step > 0 and i > to) or (step < 0 and i < to) then break end
+        -- Идём к улью: остановиться у своего улья, не проходить мимо к соседнему
+        if step < 0 and hivePos then
+            local hr = getRoot()
+            if hr and (hr.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS then
+                return true
+            end
+        end
         local p = routePoints[i]
         if p then
             local target = Vector3.new(p.x, p.y, p.z)
@@ -387,7 +394,7 @@ end
 local function travelToHive()
     local root = getRoot()
     if not root or not hivePos then return false end
-    if (root.Position - hivePos).Magnitude <= 14 then return true end
+    if (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS then return true end
 
     if config.routeTravel and #routePoints > 0 then
         local idx, d = nearestRouteIndex(root.Position)
@@ -397,21 +404,27 @@ local function travelToHive()
                 state = "to route"
                 navTo(Vector3.new(p.x, p.y, p.z), 6, ROUTE_TIME_FACTOR, nil, false)
             end
-            if running and idx > 1 then
+            -- Конец маршрута — точка, ближайшая к своему улью (а не всегда точка 1)
+            local hiveIdx = nearestRouteIndex(hivePos)
+            local endIdx = 1
+            if hiveIdx then endIdx = math.min(hiveIdx, idx) end
+            if running and idx > endIdx then
                 state = "route to hive"
-                print(string.format("[ROUTE] to hive from point %d/%d", idx, #routePoints))
-                followRoute(idx, 1, -1, "toHive")
+                print(string.format("[ROUTE] to hive from point %d/%d (stop at %d)", idx, #routePoints, endIdx))
+                followRoute(idx, endIdx, -1, "toHive")
             end
         end
     end
 
-            state = "to hive"
+    state = "to hive"
     for _ = 1, 2 do
         if not running then break end
+        root = getRoot()
+        if root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS then break end
         if navTo(groundPoint(hivePos), 8, ROUTE_TIME_FACTOR + 1, nil, false) then break end
         root = getRoot()
-        if root and (root.Position - hivePos).Magnitude <= 15 then break end
+        if root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS + 2 then break end
     end
     root = getRoot()
-    return root and (root.Position - hivePos).Magnitude <= 18
+    return root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS + 4
 end

@@ -105,33 +105,83 @@ local function findNearestFlame()
     return best
 end
 
--- ============ СПРИНКЛЕРЫ (слот 3, 3 штуки) ============
+-- ============ СПРИНКЛЕРЫ (слот 3, 3 золотых штуки) ============
+-- Поставить спринклер: активировать инструмент (слот 3) или клик в центр экрана.
+local function placeSprinklerClick()
+    local char = getChar()
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        local ok = pcall(function() tool:Activate() end)
+        if ok then return end
+    end
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+    if not vp then return end
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
+    end)
+    task.wait(0.04)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
+    end)
+end
+
+-- Первый спринклер — с земли. Второй и третий — в прыжке (иначе игра пишет
+-- "слишком близко" и не даёт поставить 3 золотых спринклера).
 local function placeSprinklers()
     if not fieldCenter then return false end
     local root = getRoot()
     if not root then return false end
     if (root.Position - fieldCenter).Magnitude > FIELD_RADIUS + 15 then return false end
-    local half = 10
+    -- Кольцо шире, чем раньше: спринклеры стоят далеко друг от друга
+    local ring = 10
     if fieldInfo then
-        half = math.clamp(math.min(
+        ring = math.clamp(math.min(
             (fieldInfo.maxX - fieldInfo.minX) / 2,
-            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.35, 6, 16)
+            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.5, 8, 20)
     end
     for i = 0, 2 do
         if not running then return true end
-        local a = math.rad(120 * i)
+        local a = math.rad(90 + 120 * i)
         local target = groundPoint(Vector3.new(
-            fieldCenter.X + math.cos(a) * half,
+            fieldCenter.X + math.cos(a) * ring,
             fieldCenter.Y,
-            fieldCenter.Z + math.sin(a) * half))
+            fieldCenter.Z + math.sin(a) * ring))
         navTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
         if not running then return true end
+
+        -- Выбрать слот 3 (спринклер)
         vimKey(Enum.KeyCode.Three, true)
         task.wait(0.05)
         vimKey(Enum.KeyCode.Three, false)
-        task.wait(0.3)
+        task.wait(0.25)
+
+        if i > 0 then
+            -- Прыжок с земли, ждём кулдаун и отрыв от земли
+            local hum = getHum()
+            local jw = tick()
+            while running and hum and not isAirborne(hum) and tick() - jw < JUMP_COOLDOWN + 0.3 do
+                if tick() - lastJump >= JUMP_COOLDOWN then
+                    lastJump = tick()
+                    pcall(function() hum.Jump = true end)
+                end
+                task.wait(0.05)
+                hum = getHum()
+            end
+            task.wait(0.08)
+        end
+
+        placeSprinklerClick()
+        task.wait(0.2)
+
+        -- Дождаться приземления перед следующей точкой
+        local lw = tick()
+        while running and tick() - lw < 1.5 do
+            local h = getHum()
+            if not h or not isAirborne(h) then break end
+            task.wait(0.05)
+        end
     end
-    print("[FARM] 3 golden sprinklers placed")
+    print("[FARM] 3 golden sprinklers placed (1st ground, 2nd and 3rd in jump)")
     return true
 end
 
@@ -266,7 +316,7 @@ local function tryConvert()
 
     local started = false
     t0 = tick()
-    while tick() - t0 < 2 and running do
+    while tick() - t0 < 3 and running do
         task.wait(0.1)
         if isMakingHoney() then started = true; break end
         if getBag() < startBag - 0.02 then started = true; break end
@@ -277,13 +327,29 @@ local function tryConvert()
     end
     print("[FARM] Convert started via " .. method)
 
-    -- ждём, пока сумка опустеет
+    -- Ждём, пока сумка реально опустеет. Раньше выходили через 1 с и уходили
+    -- на поле с недоработанным мёдом — теперь ждём до конца (или до STOP).
+    local lastBag = getBag()
+    local stable = 0
     t0 = tick()
     while running and tick() - t0 < CONVERT_WAIT do
         task.wait(0.25)
-        if getBag() <= 0.02 then break end
-        if not isMakingHoney() and tick() - t0 > 1 and getBag() < startBag then break end
+        local b = getBag()
+        if b <= 0.01 then break end
+        if b < lastBag - 0.002 then
+            lastBag = b
+            stable = 0
+        else
+            stable = stable + 0.25
+            -- сумка стоит на месте 6 с и конверт не идёт — считаем, что закончили
+            if stable >= 6 and not isMakingHoney() then break end
+        end
     end
-    print(string.format("[FARM] Convert done, bag now %.0f%%", getBag() * 100))
-    return true
+    local finalBag = getBag()
+    if finalBag <= 0.03 then
+        print(string.format("[FARM] Convert done, bag now %.0f%%", finalBag * 100))
+        return true
+    end
+    warn(string.format("[FARM] Convert not finished, bag still %.0f%%", finalBag * 100))
+    return false
 end

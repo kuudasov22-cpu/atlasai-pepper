@@ -17,7 +17,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.6.0"
+local VERSION = "2.7.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -49,7 +49,8 @@ local SIDESTEP_FRAMES = 22
 local ROUTE_TIME_FACTOR = 2.5
 local WALK_TIME_FACTOR = 3
 local JUMP_COOLDOWN = 1.6          -- пауза между прыжками (без двойных прыжков), сек
-local CONVERT_WAIT = 12            -- сколько ждать конвертацию мёда, сек
+local CONVERT_WAIT = 90            -- сколько ждать конвертацию мёда, сек
+local HIVE_ARRIVE_RADIUS = 18      -- радиус "у своего улья"
 local CONVERT_RETRY_DELAY = 15     -- если конверт не сработал — не бегать туда-сюда, сек
 local FLAME_RADIUS = 35
 
@@ -922,7 +923,7 @@ local function navTo(target, arriveRadius, factor, onFrame, use3D)
                 stuckCount = 0
             else
                 -- уступ впереди: один прыжок с земли, с паузой JUMP_COOLDOWN
-                if wp.Y > pos.Y + 2.2 and not isAirborne(hum) and tick() - lastJump >= JUMP_COOLDOWN then
+                if wp.Y > pos.Y + 1.4 and not isAirborne(hum) and tick() - lastJump >= JUMP_COOLDOWN then
                     lastJump = tick()
                     pcall(function() hum.Jump = true end)
                 end
@@ -1021,6 +1022,13 @@ local function followRoute(from, to, step, label)
         guard = guard + 1
         if not running then return false end
         if (step > 0 and i > to) or (step < 0 and i < to) then break end
+        -- Идём к улью: остановиться у своего улья, не проходить мимо к соседнему
+        if step < 0 and hivePos then
+            local hr = getRoot()
+            if hr and (hr.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS then
+                return true
+            end
+        end
         local p = routePoints[i]
         if p then
             local target = Vector3.new(p.x, p.y, p.z)
@@ -1132,7 +1140,7 @@ end
 local function travelToHive()
     local root = getRoot()
     if not root or not hivePos then return false end
-    if (root.Position - hivePos).Magnitude <= 14 then return true end
+    if (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS then return true end
 
     if config.routeTravel and #routePoints > 0 then
         local idx, d = nearestRouteIndex(root.Position)
@@ -1142,23 +1150,29 @@ local function travelToHive()
                 state = "to route"
                 navTo(Vector3.new(p.x, p.y, p.z), 6, ROUTE_TIME_FACTOR, nil, false)
             end
-            if running and idx > 1 then
+            -- Конец маршрута — точка, ближайшая к своему улью (а не всегда точка 1)
+            local hiveIdx = nearestRouteIndex(hivePos)
+            local endIdx = 1
+            if hiveIdx then endIdx = math.min(hiveIdx, idx) end
+            if running and idx > endIdx then
                 state = "route to hive"
-                print(string.format("[ROUTE] to hive from point %d/%d", idx, #routePoints))
-                followRoute(idx, 1, -1, "toHive")
+                print(string.format("[ROUTE] to hive from point %d/%d (stop at %d)", idx, #routePoints, endIdx))
+                followRoute(idx, endIdx, -1, "toHive")
             end
         end
     end
 
-            state = "to hive"
+    state = "to hive"
     for _ = 1, 2 do
         if not running then break end
+        root = getRoot()
+        if root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS then break end
         if navTo(groundPoint(hivePos), 8, ROUTE_TIME_FACTOR + 1, nil, false) then break end
         root = getRoot()
-        if root and (root.Position - hivePos).Magnitude <= 15 then break end
+        if root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS + 2 then break end
     end
     root = getRoot()
-    return root and (root.Position - hivePos).Magnitude <= 18
+    return root and (root.Position - hivePos).Magnitude <= HIVE_ARRIVE_RADIUS + 4
 end
 
 
@@ -1270,33 +1284,83 @@ local function findNearestFlame()
     return best
 end
 
--- ============ СПРИНКЛЕРЫ (слот 3, 3 штуки) ============
+-- ============ СПРИНКЛЕРЫ (слот 3, 3 золотых штуки) ============
+-- Поставить спринклер: активировать инструмент (слот 3) или клик в центр экрана.
+local function placeSprinklerClick()
+    local char = getChar()
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        local ok = pcall(function() tool:Activate() end)
+        if ok then return end
+    end
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+    if not vp then return end
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
+    end)
+    task.wait(0.04)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
+    end)
+end
+
+-- Первый спринклер — с земли. Второй и третий — в прыжке (иначе игра пишет
+-- "слишком близко" и не даёт поставить 3 золотых спринклера).
 local function placeSprinklers()
     if not fieldCenter then return false end
     local root = getRoot()
     if not root then return false end
     if (root.Position - fieldCenter).Magnitude > FIELD_RADIUS + 15 then return false end
-    local half = 10
+    -- Кольцо шире, чем раньше: спринклеры стоят далеко друг от друга
+    local ring = 10
     if fieldInfo then
-        half = math.clamp(math.min(
+        ring = math.clamp(math.min(
             (fieldInfo.maxX - fieldInfo.minX) / 2,
-            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.35, 6, 16)
+            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.5, 8, 20)
     end
     for i = 0, 2 do
         if not running then return true end
-        local a = math.rad(120 * i)
+        local a = math.rad(90 + 120 * i)
         local target = groundPoint(Vector3.new(
-            fieldCenter.X + math.cos(a) * half,
+            fieldCenter.X + math.cos(a) * ring,
             fieldCenter.Y,
-            fieldCenter.Z + math.sin(a) * half))
+            fieldCenter.Z + math.sin(a) * ring))
         navTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
         if not running then return true end
+
+        -- Выбрать слот 3 (спринклер)
         vimKey(Enum.KeyCode.Three, true)
         task.wait(0.05)
         vimKey(Enum.KeyCode.Three, false)
-        task.wait(0.3)
+        task.wait(0.25)
+
+        if i > 0 then
+            -- Прыжок с земли, ждём кулдаун и отрыв от земли
+            local hum = getHum()
+            local jw = tick()
+            while running and hum and not isAirborne(hum) and tick() - jw < JUMP_COOLDOWN + 0.3 do
+                if tick() - lastJump >= JUMP_COOLDOWN then
+                    lastJump = tick()
+                    pcall(function() hum.Jump = true end)
+                end
+                task.wait(0.05)
+                hum = getHum()
+            end
+            task.wait(0.08)
+        end
+
+        placeSprinklerClick()
+        task.wait(0.2)
+
+        -- Дождаться приземления перед следующей точкой
+        local lw = tick()
+        while running and tick() - lw < 1.5 do
+            local h = getHum()
+            if not h or not isAirborne(h) then break end
+            task.wait(0.05)
+        end
     end
-    print("[FARM] 3 golden sprinklers placed")
+    print("[FARM] 3 golden sprinklers placed (1st ground, 2nd and 3rd in jump)")
     return true
 end
 
@@ -1431,7 +1495,7 @@ local function tryConvert()
 
     local started = false
     t0 = tick()
-    while tick() - t0 < 2 and running do
+    while tick() - t0 < 3 and running do
         task.wait(0.1)
         if isMakingHoney() then started = true; break end
         if getBag() < startBag - 0.02 then started = true; break end
@@ -1442,15 +1506,31 @@ local function tryConvert()
     end
     print("[FARM] Convert started via " .. method)
 
-    -- ждём, пока сумка опустеет
+    -- Ждём, пока сумка реально опустеет. Раньше выходили через 1 с и уходили
+    -- на поле с недоработанным мёдом — теперь ждём до конца (или до STOP).
+    local lastBag = getBag()
+    local stable = 0
     t0 = tick()
     while running and tick() - t0 < CONVERT_WAIT do
         task.wait(0.25)
-        if getBag() <= 0.02 then break end
-        if not isMakingHoney() and tick() - t0 > 1 and getBag() < startBag then break end
+        local b = getBag()
+        if b <= 0.01 then break end
+        if b < lastBag - 0.002 then
+            lastBag = b
+            stable = 0
+        else
+            stable = stable + 0.25
+            -- сумка стоит на месте 6 с и конверт не идёт — считаем, что закончили
+            if stable >= 6 and not isMakingHoney() then break end
+        end
     end
-    print(string.format("[FARM] Convert done, bag now %.0f%%", getBag() * 100))
-    return true
+    local finalBag = getBag()
+    if finalBag <= 0.03 then
+        print(string.format("[FARM] Convert done, bag now %.0f%%", finalBag * 100))
+        return true
+    end
+    warn(string.format("[FARM] Convert not finished, bag still %.0f%%", finalBag * 100))
+    return false
 end
 
 
@@ -1512,18 +1592,27 @@ local function farmStep()
             task.wait(0.4)
             state = "converting"
             local ok = tryConvert()
-            if ok then
-                convertCount = convertCount + 1
-            else
+            if ok then convertCount = convertCount + 1 end
+            -- Не уходим с улья, пока сумка не опустеет: дожимаем конверт
+            local tries = 0
+            while running and getBag() > 0.04 and tries < 5 do
+                tries = tries + 1
+                state = "converting"
+                task.wait(0.5)
+                ok = tryConvert()
+                if ok and getBag() <= 0.04 then break end
+            end
+            if running and getBag() > 0.04 then
+                warn(string.format("[FARM] Convert unfinished (bag %.0f%%) — retry later", getBag() * 100))
                 convertBlockUntil = tick() + CONVERT_RETRY_DELAY
             end
-            task.wait(0.5)
+            task.wait(0.4)
         else
             warn("[FARM] Could not reach hive — keep farming")
             convertBlockUntil = tick() + CONVERT_RETRY_DELAY
         end
         sprinklersPlaced = false
-        if running then
+        if running and getBag() <= 0.04 then
             print("[FARM] Going back to Pepper Patch")
             travelToField()
         end
@@ -1534,6 +1623,13 @@ local function farmStep()
     if bagFull and not onField and not nearHive and tick() >= convertBlockUntil then
         state = "to hive"
         travelToHive()
+        return
+    end
+
+    -- Полная сумка у улья, но конверт отложен — стоим у улья, не уходим с полной сумкой
+    if bagFull and nearHive and tick() < convertBlockUntil then
+        state = "waiting to convert"
+        task.wait(0.3)
         return
     end
 

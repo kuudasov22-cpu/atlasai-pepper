@@ -55,18 +55,27 @@ local function farmStep()
             task.wait(0.4)
             state = "converting"
             local ok = tryConvert()
-            if ok then
-                convertCount = convertCount + 1
-            else
+            if ok then convertCount = convertCount + 1 end
+            -- Не уходим с улья, пока сумка не опустеет: дожимаем конверт
+            local tries = 0
+            while running and getBag() > 0.04 and tries < 5 do
+                tries = tries + 1
+                state = "converting"
+                task.wait(0.5)
+                ok = tryConvert()
+                if ok and getBag() <= 0.04 then break end
+            end
+            if running and getBag() > 0.04 then
+                warn(string.format("[FARM] Convert unfinished (bag %.0f%%) — retry later", getBag() * 100))
                 convertBlockUntil = tick() + CONVERT_RETRY_DELAY
             end
-            task.wait(0.5)
+            task.wait(0.4)
         else
             warn("[FARM] Could not reach hive — keep farming")
             convertBlockUntil = tick() + CONVERT_RETRY_DELAY
         end
         sprinklersPlaced = false
-        if running then
+        if running and getBag() <= 0.04 then
             print("[FARM] Going back to Pepper Patch")
             travelToField()
         end
@@ -77,6 +86,13 @@ local function farmStep()
     if bagFull and not onField and not nearHive and tick() >= convertBlockUntil then
         state = "to hive"
         travelToHive()
+        return
+    end
+
+    -- Полная сумка у улья, но конверт отложен — стоим у улья, не уходим с полной сумкой
+    if bagFull and nearHive and tick() < convertBlockUntil then
+        state = "waiting to convert"
+        task.wait(0.3)
         return
     end
 
