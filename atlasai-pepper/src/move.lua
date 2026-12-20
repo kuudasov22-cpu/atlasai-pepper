@@ -79,13 +79,23 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local maxFrames = math.ceil(((dist / speed) * (factor or WALK_TIME_FACTOR) + 0.75) * 60)
     local st = newStepper()
     local frames = 0
+    local stuckStreak = 0
+    local lastJumpFrame = -9999
     while frames < maxFrames and running do
         local res = moveStep(st, target, arriveRadius or FARM_ARRIVE_RADIUS, use3D)
         if res == "arrived" then return true end
         if res == "nochar" then return false end
-        if res == "stuck" and config.jumpAssist then
-            local h = getHum()
-            if h and not isAirborne(h) then doJump(h) end -- уступ/стена: прыжок
+        if res == "stuck" then
+            stuckStreak = stuckStreak + 1
+            -- Прыжок только если шаг вбок не помог 2 раза подряд и прошёл кулдаун
+            if config.jumpAssist and stuckStreak >= JUMP_STUCK_NEEDED
+                and (frames - lastJumpFrame) >= JUMP_COOLDOWN_FRAMES then
+                local h = getHum()
+                if h and not isAirborne(h) then
+                    doJump(h)
+                    lastJumpFrame = frames
+                end
+            end
         end
         if onFrame then
             local r = getRoot()

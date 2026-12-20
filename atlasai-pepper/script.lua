@@ -3,13 +3,13 @@
  Как у Atlas: одна строка loadstring + HttpGet.
 
  Использование в Xeno после загрузки репозитория на GitHub:
-   loadstring(game:HttpGet("https://raw.githubusercontent.com/kuudasov22-cpu/atlasai-pepper/main/script.lua"))()
+   loadstring(game:HttpGet("https://raw.githubusercontent.com/kuudasov22-cpu/atlasai-pepper/main/atlasai-pepper/script.lua"))()
 
  Если файл atlasai.lua уже лежит в workspace Xeno (локальный тест),
  загрузчик возьмёт его без интернета.
 ]]
 
-local REPO_URL = "https://raw.githubusercontent.com/kuudasov22-cpu/atlasai-pepper/main/"
+local REPO_URL = "https://raw.githubusercontent.com/kuudasov22-cpu/atlasai-pepper/main/atlasai-pepper/"
 local LOCAL_FILES = { "atlasai.lua", "AtlasAI/dist/atlasai.lua" }
 
 local src = nil

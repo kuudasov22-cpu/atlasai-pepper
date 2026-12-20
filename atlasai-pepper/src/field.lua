@@ -1,6 +1,7 @@
 --[[ src/field.lua
- Чтение данных поля Pepper Patch: зона в workspace.FlowerZones,
- границы по цветам, части цветов, геометрические паттерны.
+ Чтение данных поля Pepper Patch.
+ В BSS: workspace.FlowerZones содержит зоны полей (часть "Pepper Patch"),
+ цветы — части в workspace.Flowers. Зону и цветы берём по факту, из данных игры.
 ]]
 
 local function findFieldZone()
@@ -15,14 +16,31 @@ local function findFieldZone()
     return nil
 end
 
+-- Границы поля в мировых координатах (учитываем поворот зоны)
+local function zoneWorldBounds(part)
+    local cf = part.CFrame
+    local s = part.Size / 2
+    local minX, maxX = math.huge, -math.huge
+    local minZ, maxZ = math.huge, -math.huge
+    for _, sx in ipairs({ -1, 1 }) do
+        for _, sz in ipairs({ -1, 1 }) do
+            local corner = cf * Vector3.new(s.X * sx, 0, s.Z * sz)
+            if corner.X < minX then minX = corner.X end
+            if corner.X > maxX then maxX = corner.X end
+            if corner.Z < minZ then minZ = corner.Z end
+            if corner.Z > maxZ then maxZ = corner.Z end
+        end
+    end
+    return minX, maxX, minZ, maxZ
+end
+
 local function computeFieldInfo(zone)
     if not zone then return nil end
     if zone:IsA("BasePart") then
-        local p, s = zone.Position, zone.Size
+        local minX, maxX, minZ, maxZ = zoneWorldBounds(zone)
         return {
-            center = p,
-            minX = p.X - s.X / 2, maxX = p.X + s.X / 2,
-            minZ = p.Z - s.Z / 2, maxZ = p.Z + s.Z / 2,
+            center = Vector3.new((minX + maxX) / 2, zone.Position.Y, (minZ + maxZ) / 2),
+            minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ,
         }
     end
     local minX, maxX, minZ, maxZ, sumY, n = math.huge, -math.huge, math.huge, -math.huge, 0, 0
@@ -48,13 +66,33 @@ local function computeFieldInfo(zone)
     }
 end
 
+local function inFieldBounds(pos, margin)
+    if not fieldInfo then return false end
+    margin = margin or 6
+    return pos.X >= fieldInfo.minX - margin and pos.X <= fieldInfo.maxX + margin
+        and pos.Z >= fieldInfo.minZ - margin and pos.Z <= fieldInfo.maxZ + margin
+end
+
+-- Цветы Pepper Patch: части из workspace.Flowers внутри границ поля
 local function scanFlowers()
     flowers = {}
+    if not fieldInfo then return end
+    local folder = workspace:FindFirstChild("Flowers")
+    if folder then
+        for _, d in ipairs(folder:GetChildren()) do
+            if d:IsA("BasePart") and inFieldBounds(d.Position, 6) then
+                table.insert(flowers, d)
+            end
+        end
+        return
+    end
+    -- резерв, если папки Flowers нет: ищем части-цветы внутри зоны
     local zone = findFieldZone()
-    if not zone then return end
-    for _, d in ipairs(zone:GetDescendants()) do
-        if d:IsA("BasePart") and d.Name:lower():find("flower") then
-            table.insert(flowers, d)
+    if zone and not zone:IsA("BasePart") then
+        for _, d in ipairs(zone:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name:lower():find("flower") then
+                table.insert(flowers, d)
+            end
         end
     end
 end
@@ -105,9 +143,11 @@ local function refreshField()
     fieldCenter = fieldInfo and fieldInfo.center or nil
     buildPattern()
     if fieldCenter then
-        print("[FIELD] Pepper Patch found: center=" .. tostring(fieldCenter))
+        print(string.format("[FIELD] Pepper Patch found: center=%s size=%.0fx%.0f",
+            tostring(fieldCenter),
+            fieldInfo.maxX - fieldInfo.minX, fieldInfo.maxZ - fieldInfo.minZ))
         scanFlowers()
-        print(string.format("[FIELD] Flower parts found: %d", #flowers))
+        print(string.format("[FIELD] Flowers in Pepper Patch: %d", #flowers))
     else
         warn("[FIELD] Pepper Patch not found in workspace.FlowerZones")
     end
@@ -132,8 +172,8 @@ local function pickFlower()
             if not isBlacklisted(fp) then
                 local d = (fp - pos).Magnitude
                 local df = fieldCenter and (fp - fieldCenter).Magnitude or 999
-                if df <= FIELD_RADIUS + 35 then
-                    local score = -d - df * 0.15
+                if df <= FIELD_RADIUS + 25 then
+                    local score = -d - df * 0.1
                     if score > bestScore then
                         bestScore = score
                         best = f

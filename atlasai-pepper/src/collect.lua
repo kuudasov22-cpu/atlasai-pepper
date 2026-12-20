@@ -92,28 +92,31 @@ end
 -- ============ СПРИНКЛЕРЫ (слот 3, 3 штуки) ============
 local function placeSprinklers()
     if not fieldCenter then return false end
-    local half = 12
+    local root = getRoot()
+    if not root then return false end
+    if (root.Position - fieldCenter).Magnitude > FIELD_RADIUS + 15 then return false end
+    local half = 10
     if fieldInfo then
         half = math.clamp(math.min(
             (fieldInfo.maxX - fieldInfo.minX) / 2,
-            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.45, 8, 22)
+            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.35, 6, 16)
     end
-    local placed = false
     for i = 0, 2 do
-        if not running then return placed end
+        if not running then return true end
         local a = math.rad(120 * i)
         local target = groundPoint(Vector3.new(
             fieldCenter.X + math.cos(a) * half,
             fieldCenter.Y,
             fieldCenter.Z + math.sin(a) * half))
-        if walkTo(target, FARM_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false) then placed = true end
+        walkTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
+        if not running then return true end
         vimKey(Enum.KeyCode.Three, true)
         task.wait(0.05)
         vimKey(Enum.KeyCode.Three, false)
         task.wait(0.3)
     end
     print("[FARM] 3 golden sprinklers placed")
-    return placed
+    return true
 end
 
 -- ============ КОНВЕРТ ============

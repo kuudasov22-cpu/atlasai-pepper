@@ -135,7 +135,7 @@ local function refreshToggles()
     firesBtn.Text = toggleText("Collect Fires/Inferno", config.fires)
     faceBtn.Text = toggleText("Face Field Center", config.faceCenter)
     routeBtn.Text = toggleText("Travel via Route", config.routeTravel)
-    jumpBtn.Text = toggleText("Jump Assist (ledges)", config.jumpAssist)
+    jumpBtn.Text = toggleText("Jump Assist (ledges, keep OFF)", config.jumpAssist)
 end
 
 sprinklerBtn = makeBtn("", 156, Color3.fromRGB(30, 42, 34), function()
@@ -179,7 +179,7 @@ local help = Instance.new("TextLabel")
 help.Size = UDim2.new(1, -20, 0, 130)
 help.Position = UDim2.new(0, 10, 0, 498)
 help.BackgroundTransparency = 1
-help.Text = "Atlas-style single field macro (Pepper Patch).\n• Reads game data (FlowerZones, Collectibles) and walks with Humanoid:MoveTo.\n• Adaptive = nearest flower part; if none — pattern.\n• Travel to field/hive by pepper_route.txt with jump flags.\n• F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
+help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, reads workspace.FlowerZones + workspace.Flowers.\n• Adaptive = nearest flower in Pepper Patch bounds; if none — pattern.\n• Travel to field/hive by pepper_route.txt with jump flags.\n• F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
 help.TextColor3 = Color3.fromRGB(115, 155, 125)
 help.TextSize = 9
 help.Font = Enum.Font.Gotham

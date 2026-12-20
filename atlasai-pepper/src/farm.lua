@@ -54,7 +54,9 @@ local function farmStep()
 
     if config.sprinkler and not sprinklersPlaced then
         state = "sprinklers"
-        sprinklersPlaced = placeSprinklers()
+        placeSprinklers()
+        sprinklersPlaced = true -- ставим один раз за визит, не зацикливаемся
+        return
     end
 
     -- Токены (Inferno в приоритете)
@@ -90,7 +92,7 @@ local function farmStep()
             state = string.format("flower %.0f,%.0f", fp.X, fp.Z)
             walkTo(groundPoint(fp), FLOWER_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
             addToBlacklist(fp)
-            dwellFrames(3)
+            dwellFrames(4)
             return
         end
         state = "Adaptive (pattern)"

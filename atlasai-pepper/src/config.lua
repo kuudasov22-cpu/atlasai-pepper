@@ -7,7 +7,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.0.0"
+local VERSION = "2.1.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -16,8 +16,8 @@ local ROUTE_FILE = "pepper_route.txt"
 local FIELD_RADIUS = 55            -- радиус "на поле" от центра
 local CLICK_INTERVAL = 0.12
 local TOKEN_RADIUS = 70
-local BLACKLIST_DURATION = 6
-local BLACKLIST_RADIUS = 8
+local BLACKLIST_DURATION = 8
+local BLACKLIST_RADIUS = 5
 local INFERNO_RADIUS = 35
 local FIELD_SCAN_RADIUS = 90
 local ROOT_HEIGHT = 3.0
@@ -36,6 +36,8 @@ local SIDESTEP_LENGTH = 4.5
 local SIDESTEP_FRAMES = 22
 local ROUTE_TIME_FACTOR = 4
 local WALK_TIME_FACTOR = 3
+local JUMP_COOLDOWN_FRAMES = 90    -- не чаще ~1.5 с
+local JUMP_STUCK_NEEDED = 2        -- прыжок только после 2 застреваний подряд
 
 local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise", "Center" }
 local CONVERT_VALUES = { 50, 75, 90, 100 }
@@ -60,7 +62,7 @@ local DEFAULTS = {
     fires = true,
     faceCenter = true,
     routeTravel = true,
-    jumpAssist = true,
+    jumpAssist = false,   -- по умолчанию ВЫКЛ: в поле не прыгаем без нужды
 }
 
 local config = {}

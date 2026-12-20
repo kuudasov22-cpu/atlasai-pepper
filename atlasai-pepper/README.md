@@ -9,10 +9,10 @@
 После загрузки проекта на GitHub:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/kuudasov22-cpu/atlasai-pepper/main/script.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/kuudasov22-cpu/atlasai-pepper/main/atlasai-pepper/script.lua"))()
 ```
 
-Репозиторий: `kuudasov22-cpu/atlasai-pepper`, ветка `main`.
+Репозиторий: `kuudasov22-cpu/atlasai-pepper`, ветка `main`, файлы лежат в подпапке `atlasai-pepper/`.
 
 Для локального теста в Xeno: положи `dist/atlasai.lua` в workspace Xeno под именем
 `atlasai.lua` и выполни тот же `loadstring(game:HttpGet(...))` или просто текст `script.lua`.
@@ -64,6 +64,17 @@ node build.js
 ```
 
 Готовый файл — `dist/atlasai.lua`. Закоммить и запушь — GitHub сразу раздаст его по raw-ссылке.
+
+## Changelog
+
+### 2.1.0
+- Цветы берутся из `workspace.Flowers` и фильтруются по границам зоны `FlowerZones["Pepper Patch"]`.
+  Раньше поиск шёл только внутри зоны и находил 0 цветов — Adaptive не работал.
+- Прыжки в поле выключены по умолчанию (`jumpAssist = false`). Если включить —
+  только после 2 застреваний подряд и с кулдауном ~1.5 с. Больше нет бесконечных прыжков.
+- Спринклеры ставятся один раз за визит на поле, без повторов.
+- Границы поля считаются по углам зоны с учётом поворота.
+- Чёрный список цветов/токенов: 8 с, радиус 5.
 
 ## Ограничения и заметки
 

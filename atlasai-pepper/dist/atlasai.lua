@@ -15,7 +15,7 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "2.0.0"
+local VERSION = "2.1.0"
 local FIELD_NAME = "Pepper Patch"
 local CONFIG_FILE = "atlasai_pepper.cfg"
 local ROUTE_FILE = "pepper_route.txt"
@@ -24,8 +24,8 @@ local ROUTE_FILE = "pepper_route.txt"
 local FIELD_RADIUS = 55            -- радиус "на поле" от центра
 local CLICK_INTERVAL = 0.12
 local TOKEN_RADIUS = 70
-local BLACKLIST_DURATION = 6
-local BLACKLIST_RADIUS = 8
+local BLACKLIST_DURATION = 8
+local BLACKLIST_RADIUS = 5
 local INFERNO_RADIUS = 35
 local FIELD_SCAN_RADIUS = 90
 local ROOT_HEIGHT = 3.0
@@ -44,6 +44,8 @@ local SIDESTEP_LENGTH = 4.5
 local SIDESTEP_FRAMES = 22
 local ROUTE_TIME_FACTOR = 4
 local WALK_TIME_FACTOR = 3
+local JUMP_COOLDOWN_FRAMES = 90    -- не чаще ~1.5 с
+local JUMP_STUCK_NEEDED = 2        -- прыжок только после 2 застреваний подряд
 
 local PATTERNS = { "Adaptive", "CornerXSnake", "Triangulate", "Tight", "Precise", "Center" }
 local CONVERT_VALUES = { 50, 75, 90, 100 }
@@ -68,7 +70,7 @@ local DEFAULTS = {
     fires = true,
     faceCenter = true,
     routeTravel = true,
-    jumpAssist = true,
+    jumpAssist = false,   -- по умолчанию ВЫКЛ: в поле не прыгаем без нужды
 }
 
 local config = {}
@@ -197,8 +199,9 @@ end
 
 -- ==================== src/field.lua ====================
 --[[ src/field.lua
- Чтение данных поля Pepper Patch: зона в workspace.FlowerZones,
- границы по цветам, части цветов, геометрические паттерны.
+ Чтение данных поля Pepper Patch.
+ В BSS: workspace.FlowerZones содержит зоны полей (часть "Pepper Patch"),
+ цветы — части в workspace.Flowers. Зону и цветы берём по факту, из данных игры.
 ]]
 
 local function findFieldZone()
@@ -213,14 +216,31 @@ local function findFieldZone()
     return nil
 end
 
+-- Границы поля в мировых координатах (учитываем поворот зоны)
+local function zoneWorldBounds(part)
+    local cf = part.CFrame
+    local s = part.Size / 2
+    local minX, maxX = math.huge, -math.huge
+    local minZ, maxZ = math.huge, -math.huge
+    for _, sx in ipairs({ -1, 1 }) do
+        for _, sz in ipairs({ -1, 1 }) do
+            local corner = cf * Vector3.new(s.X * sx, 0, s.Z * sz)
+            if corner.X < minX then minX = corner.X end
+            if corner.X > maxX then maxX = corner.X end
+            if corner.Z < minZ then minZ = corner.Z end
+            if corner.Z > maxZ then maxZ = corner.Z end
+        end
+    end
+    return minX, maxX, minZ, maxZ
+end
+
 local function computeFieldInfo(zone)
     if not zone then return nil end
     if zone:IsA("BasePart") then
-        local p, s = zone.Position, zone.Size
+        local minX, maxX, minZ, maxZ = zoneWorldBounds(zone)
         return {
-            center = p,
-            minX = p.X - s.X / 2, maxX = p.X + s.X / 2,
-            minZ = p.Z - s.Z / 2, maxZ = p.Z + s.Z / 2,
+            center = Vector3.new((minX + maxX) / 2, zone.Position.Y, (minZ + maxZ) / 2),
+            minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ,
         }
     end
     local minX, maxX, minZ, maxZ, sumY, n = math.huge, -math.huge, math.huge, -math.huge, 0, 0
@@ -246,13 +266,33 @@ local function computeFieldInfo(zone)
     }
 end
 
+local function inFieldBounds(pos, margin)
+    if not fieldInfo then return false end
+    margin = margin or 6
+    return pos.X >= fieldInfo.minX - margin and pos.X <= fieldInfo.maxX + margin
+        and pos.Z >= fieldInfo.minZ - margin and pos.Z <= fieldInfo.maxZ + margin
+end
+
+-- Цветы Pepper Patch: части из workspace.Flowers внутри границ поля
 local function scanFlowers()
     flowers = {}
+    if not fieldInfo then return end
+    local folder = workspace:FindFirstChild("Flowers")
+    if folder then
+        for _, d in ipairs(folder:GetChildren()) do
+            if d:IsA("BasePart") and inFieldBounds(d.Position, 6) then
+                table.insert(flowers, d)
+            end
+        end
+        return
+    end
+    -- резерв, если папки Flowers нет: ищем части-цветы внутри зоны
     local zone = findFieldZone()
-    if not zone then return end
-    for _, d in ipairs(zone:GetDescendants()) do
-        if d:IsA("BasePart") and d.Name:lower():find("flower") then
-            table.insert(flowers, d)
+    if zone and not zone:IsA("BasePart") then
+        for _, d in ipairs(zone:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name:lower():find("flower") then
+                table.insert(flowers, d)
+            end
         end
     end
 end
@@ -303,9 +343,11 @@ local function refreshField()
     fieldCenter = fieldInfo and fieldInfo.center or nil
     buildPattern()
     if fieldCenter then
-        print("[FIELD] Pepper Patch found: center=" .. tostring(fieldCenter))
+        print(string.format("[FIELD] Pepper Patch found: center=%s size=%.0fx%.0f",
+            tostring(fieldCenter),
+            fieldInfo.maxX - fieldInfo.minX, fieldInfo.maxZ - fieldInfo.minZ))
         scanFlowers()
-        print(string.format("[FIELD] Flower parts found: %d", #flowers))
+        print(string.format("[FIELD] Flowers in Pepper Patch: %d", #flowers))
     else
         warn("[FIELD] Pepper Patch not found in workspace.FlowerZones")
     end
@@ -330,8 +372,8 @@ local function pickFlower()
             if not isBlacklisted(fp) then
                 local d = (fp - pos).Magnitude
                 local df = fieldCenter and (fp - fieldCenter).Magnitude or 999
-                if df <= FIELD_RADIUS + 35 then
-                    local score = -d - df * 0.15
+                if df <= FIELD_RADIUS + 25 then
+                    local score = -d - df * 0.1
                     if score > bestScore then
                         bestScore = score
                         best = f
@@ -426,13 +468,23 @@ local function walkTo(target, arriveRadius, factor, onFrame, use3D)
     local maxFrames = math.ceil(((dist / speed) * (factor or WALK_TIME_FACTOR) + 0.75) * 60)
     local st = newStepper()
     local frames = 0
+    local stuckStreak = 0
+    local lastJumpFrame = -9999
     while frames < maxFrames and running do
         local res = moveStep(st, target, arriveRadius or FARM_ARRIVE_RADIUS, use3D)
         if res == "arrived" then return true end
         if res == "nochar" then return false end
-        if res == "stuck" and config.jumpAssist then
-            local h = getHum()
-            if h and not isAirborne(h) then doJump(h) end -- уступ/стена: прыжок
+        if res == "stuck" then
+            stuckStreak = stuckStreak + 1
+            -- Прыжок только если шаг вбок не помог 2 раза подряд и прошёл кулдаун
+            if config.jumpAssist and stuckStreak >= JUMP_STUCK_NEEDED
+                and (frames - lastJumpFrame) >= JUMP_COOLDOWN_FRAMES then
+                local h = getHum()
+                if h and not isAirborne(h) then
+                    doJump(h)
+                    lastJumpFrame = frames
+                end
+            end
         end
         if onFrame then
             local r = getRoot()
@@ -695,28 +747,31 @@ end
 -- ============ СПРИНКЛЕРЫ (слот 3, 3 штуки) ============
 local function placeSprinklers()
     if not fieldCenter then return false end
-    local half = 12
+    local root = getRoot()
+    if not root then return false end
+    if (root.Position - fieldCenter).Magnitude > FIELD_RADIUS + 15 then return false end
+    local half = 10
     if fieldInfo then
         half = math.clamp(math.min(
             (fieldInfo.maxX - fieldInfo.minX) / 2,
-            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.45, 8, 22)
+            (fieldInfo.maxZ - fieldInfo.minZ) / 2) * 0.35, 6, 16)
     end
-    local placed = false
     for i = 0, 2 do
-        if not running then return placed end
+        if not running then return true end
         local a = math.rad(120 * i)
         local target = groundPoint(Vector3.new(
             fieldCenter.X + math.cos(a) * half,
             fieldCenter.Y,
             fieldCenter.Z + math.sin(a) * half))
-        if walkTo(target, FARM_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false) then placed = true end
+        walkTo(target, FARM_ARRIVE_RADIUS + 1, WALK_TIME_FACTOR, farmFrame, false)
+        if not running then return true end
         vimKey(Enum.KeyCode.Three, true)
         task.wait(0.05)
         vimKey(Enum.KeyCode.Three, false)
         task.wait(0.3)
     end
     print("[FARM] 3 golden sprinklers placed")
-    return placed
+    return true
 end
 
 -- ============ КОНВЕРТ ============
@@ -820,7 +875,9 @@ local function farmStep()
 
     if config.sprinkler and not sprinklersPlaced then
         state = "sprinklers"
-        sprinklersPlaced = placeSprinklers()
+        placeSprinklers()
+        sprinklersPlaced = true -- ставим один раз за визит, не зацикливаемся
+        return
     end
 
     -- Токены (Inferno в приоритете)
@@ -856,7 +913,7 @@ local function farmStep()
             state = string.format("flower %.0f,%.0f", fp.X, fp.Z)
             walkTo(groundPoint(fp), FLOWER_ARRIVE_RADIUS, WALK_TIME_FACTOR, farmFrame, false)
             addToBlacklist(fp)
-            dwellFrames(3)
+            dwellFrames(4)
             return
         end
         state = "Adaptive (pattern)"
@@ -1089,7 +1146,7 @@ local function refreshToggles()
     firesBtn.Text = toggleText("Collect Fires/Inferno", config.fires)
     faceBtn.Text = toggleText("Face Field Center", config.faceCenter)
     routeBtn.Text = toggleText("Travel via Route", config.routeTravel)
-    jumpBtn.Text = toggleText("Jump Assist (ledges)", config.jumpAssist)
+    jumpBtn.Text = toggleText("Jump Assist (ledges, keep OFF)", config.jumpAssist)
 end
 
 sprinklerBtn = makeBtn("", 156, Color3.fromRGB(30, 42, 34), function()
@@ -1133,7 +1190,7 @@ local help = Instance.new("TextLabel")
 help.Size = UDim2.new(1, -20, 0, 130)
 help.Position = UDim2.new(0, 10, 0, 498)
 help.BackgroundTransparency = 1
-help.Text = "Atlas-style single field macro (Pepper Patch).\n• Reads game data (FlowerZones, Collectibles) and walks with Humanoid:MoveTo.\n• Adaptive = nearest flower part; if none — pattern.\n• Travel to field/hive by pepper_route.txt with jump flags.\n• F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
+help.Text = "Atlas-style single field macro (Pepper Patch).\n• Walks with Humanoid:MoveTo, reads workspace.FlowerZones + workspace.Flowers.\n• Adaptive = nearest flower in Pepper Patch bounds; if none — pattern.\n• Travel to field/hive by pepper_route.txt with jump flags.\n• F9 logs: [FARM] [ROUTE] [FIELD] [CFG]."
 help.TextColor3 = Color3.fromRGB(115, 155, 125)
 help.TextSize = 9
 help.Font = Enum.Font.Gotham
